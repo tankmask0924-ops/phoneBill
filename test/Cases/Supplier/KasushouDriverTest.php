@@ -31,6 +31,8 @@ use Hyperf\Context\ApplicationContext;
 use Hyperf\Contract\ApplicationInterface;
 use Hyperf\Di\Container;
 use Hyperf\Di\Definition\DefinitionSourceFactory;
+use Hyperf\HttpMessage\Server\Request;
+use Hyperf\HttpMessage\Stream\SwooleStream;
 use Hyperf\Testing\Client;
 use HyperfTest\Cases\Admin\CreatesCatalog;
 use HyperfTest\HttpTestCase;
@@ -41,7 +43,7 @@ use RuntimeException;
 use function Hyperf\Support\make;
 
 /**
- * 卡速售驱动：appKey + timestamp + keyvalue 的 md5 签名、下单、余额、商品列表、带 token 的回调（docs/卡速售.md 最后一节）。
+ * 卡速售驱动：appKey + timestamp + keyvalue 的 md5 签名、下单、余额、商品列表、回调（docs/卡速售.md 最后一节）。
  *
  * @internal
  * @coversNothing
@@ -56,6 +58,8 @@ class KasushouDriverTest extends HttpTestCase
         'app_key' => 'kss_key',
         'user_id' => '15',
         'category_ids' => '34,35',
+        // 测试客户端的来源地址是 127.0.0.1
+        'callback_ips' => '10.0.0.9, 127.0.0.1',
         'notify_url' => 'https://pb.test/notify/supplier/kss',
     ];
 
@@ -108,8 +112,7 @@ class KasushouDriverTest extends HttpTestCase
         $this->assertSame(['POST_JSON', 'https://kss.test/prod-api/module-api/external/order/createOrder'], [$sent['method'], $sent['url']]);
         $payload = $sent['payload'];
         $data = (array) $payload['data'];
-        $callbackUrl = self::CONFIG['notify_url'] . '?token=' . KasushouDriver::token('A0001', 'kss_key');
-        $this->assertSame(['productId' => 31, 'number' => 13800138000, 'buyNum' => 1, 'apiOrderSn' => 'A0001', 'callbackUrl' => $callbackUrl, 'api' => 'api'], $data);
+        $this->assertSame(['productId' => 31, 'number' => 13800138000, 'buyNum' => 1, 'apiOrderSn' => 'A0001', 'callbackUrl' => self::CONFIG['notify_url'], 'api' => 'api'], $data);
         $this->assertSame(['kss_app', 'kss_key'], [$payload['appId'], $payload['appKey']]);
         $this->assertSame(13, strlen((string) $payload['timestamp']), '13 位毫秒时间戳');
         $this->assertSame(KasushouDriver::sign($data, 'kss_key', $payload['timestamp']), $payload['sign']);
@@ -206,7 +209,7 @@ class KasushouDriverTest extends HttpTestCase
         }
     }
 
-    public function testCallbackNeedsTokenAndIsApplied()
+    public function testCallbackIsApplied()
     {
         [$merchant, $product, $mobile, $supplier] = $this->scenario();
         $this->respond($this->reply(200, ['success' => true, 'orderNo' => 'K20251124001']));
@@ -215,25 +218,51 @@ class KasushouDriverTest extends HttpTestCase
         $attempt = OrderAttempt::where('order_id', $order->id)->first();
         $this->assertSame([Order::STATUS_PROCESSING, 'K20251124001'], [Order::find($order->id)->status, $attempt->supplier_order_no]);
         $sent = (array) $this->http->requests[0]['payload']['data'];
-        $this->assertSame([31, KasushouDriver::callbackUrl(self::CONFIG['notify_url'], $attempt->attempt_no, 'kss_key')], [$sent['productId'], $sent['callbackUrl']]);
+        $this->assertSame([31, self::CONFIG['notify_url']], [$sent['productId'], $sent['callbackUrl']]);
 
-        // 没带 token、token 不对、拿别的单的 token：拒绝，订单不变
+        // 没有 apiOrderSn：拒绝，订单不变
         $params = $this->callbackParams($attempt->attempt_no, '3');
-        $this->assertSame([400, 'fail'], $this->supplierCallback($supplier, $params));
-        $this->assertSame([400, 'fail'], $this->supplierCallback($supplier, $params, 'bad'));
-        $this->assertSame([400, 'fail'], $this->supplierCallback($supplier, $params, KasushouDriver::token('OTHER', 'kss_key')));
+        $this->assertSame([400, 'fail'], $this->supplierCallback($supplier, ['apiOrderSn' => ''] + $params));
         $this->assertSame(Order::STATUS_PROCESSING, Order::find($order->id)->status);
 
-        $token = KasushouDriver::token($attempt->attempt_no, 'kss_key');
+        // 来源 IP 不在上游回调 IP 里：拒绝，订单不变
+        $supplier->update(['config' => make(Encrypter::class)->encrypt(json_encode(['callback_ips' => '10.0.0.9'] + self::CONFIG))]);
+        $this->assertSame([400, 'fail'], $this->supplierCallback($supplier, $params));
+        $this->assertSame(Order::STATUS_PROCESSING, Order::find($order->id)->status);
+        $supplier->update(['config' => make(Encrypter::class)->encrypt(json_encode(self::CONFIG))]);
+
         // 正在充值：照常应答，订单不变
-        $this->assertSame([200, 'success'], $this->supplierCallback($supplier, $this->callbackParams($attempt->attempt_no, '5'), $token));
+        $this->assertSame([200, 'success'], $this->supplierCallback($supplier, $this->callbackParams($attempt->attempt_no, '5')));
         $this->assertSame(Order::STATUS_PROCESSING, Order::find($order->id)->status);
 
         // 已完成：订单成功
         $this->http->requests = [];
-        $this->assertSame([200, 'success'], $this->supplierCallback($supplier, $params, $token));
+        $this->assertSame([200, 'success'], $this->supplierCallback($supplier, $params));
         $this->assertSame(Order::STATUS_SUCCESS, Order::find($order->id)->status);
         $this->assertSame([], $this->http->requests);
+    }
+
+    public function testCallbackOnlyFromConfiguredIps()
+    {
+        $body = (string) json_encode($this->callbackParams('A0001', '3'));
+        $callback = function (string $ips, string $remoteAddr, array $headers = []) use ($body) {
+            $request = (new Request('POST', '/notify/supplier/kss', $headers + ['Content-Type' => 'application/json'], new SwooleStream($body)))
+                ->withServerParams(['remote_addr' => $remoteAddr]);
+
+            return $this->driver()->parseCallback($request, ['callback_ips' => $ips] + self::CONFIG);
+        };
+        // 单个 IP、网段、中文逗号和换行分隔都认
+        foreach ([['1.2.3.4', '1.2.3.4'], ['5.6.7.8，1.2.3.4', '1.2.3.4'], ["5.6.7.8\n1.2.3.0/24", '1.2.3.200']] as [$ips, $ip]) {
+            $result = $callback($ips, $ip);
+            $this->assertSame([true, 'success', 'A0001', RechargeStatus::Success], [$result->verified, $result->reply, $result->attemptNo, $result->result?->status], $ips);
+        }
+        // 不在名单里、没填名单、名单写错：一律拒绝
+        foreach ([['1.2.3.4', '1.2.3.5'], ['', '1.2.3.4'], ['1.2.3.0/24', '1.2.4.1'], ['abc', '1.2.3.4']] as [$ips, $ip]) {
+            $result = $callback($ips, $ip);
+            $this->assertSame([false, 'fail', null], [$result->verified, $result->reply, $result->result], "{$ips} / {$ip}");
+        }
+        // 没配 TRUSTED_PROXIES 时不信 X-Forwarded-For，伪造不了来源
+        $this->assertFalse($callback('1.2.3.4', '9.9.9.9', ['X-Forwarded-For' => '1.2.3.4'])->verified);
     }
 
     public function testCancelledCallbackMovesToNextSupplier()
@@ -244,7 +273,7 @@ class KasushouDriverTest extends HttpTestCase
         $this->process()->submit($order->id);
         $attempt = OrderAttempt::where('order_id', $order->id)->first();
 
-        $this->assertSame([200, 'success'], $this->supplierCallback($supplier, $this->callbackParams($attempt->attempt_no, '4'), KasushouDriver::token($attempt->attempt_no, 'kss_key')));
+        $this->assertSame([200, 'success'], $this->supplierCallback($supplier, $this->callbackParams($attempt->attempt_no, '4')));
         $this->assertSame(OrderAttempt::STATUS_FAILED, OrderAttempt::find($attempt->id)->status);
 
         // 只有这一家：失败退款
@@ -294,10 +323,9 @@ class KasushouDriverTest extends HttpTestCase
      * @param array<string, mixed> $params
      * @return array{0: int, 1: string}
      */
-    private function supplierCallback(Supplier $supplier, array $params, ?string $token = null): array
+    private function supplierCallback(Supplier $supplier, array $params): array
     {
-        $path = "/notify/supplier/{$supplier->code}" . ($token === null ? '' : '?token=' . $token);
-        $response = $this->client->request('POST', $path, ['json' => $params, 'headers' => ['Content-Type' => 'application/json']]);
+        $response = $this->client->request('POST', "/notify/supplier/{$supplier->code}", ['json' => $params, 'headers' => ['Content-Type' => 'application/json']]);
 
         return [$response->getStatusCode(), (string) $response->getBody()];
     }

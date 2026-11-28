@@ -654,10 +654,10 @@ app/Supplier/
 
 上游文档 `docs/卡速售.md`（由上游给的 `docs/卡速售接口.docx` 整理，最后是对接方式、结果判定表和待确认事项）：下单、余额、商品列表、结果回调，全部 POST JSON。只接话费。**上游没有查单接口，回调也不带签名。** 2026-11-28 接入。
 
-- 接口参数：接口域名（不含 `/prod-api`）、`appId`、`appKey`；选填用户 ID（`userId`，查余额用）、余额分类 ID（`categoryIds`）。回调地址自动生成，每单随下单传 `callbackUrl`（见 4.2），后面带本单的 `token`（见下）。
+- 接口参数：接口域名（不含 `/prod-api`）、`appId`、`appKey`；选填用户 ID（`userId`，查余额用）、余额分类 ID（`categoryIds`）；**必填上游回调 IP**（对方服务器 IP，逗号分隔，可写网段）。回调地址自动生成，每单随下单传 `callbackUrl`（见 4.2）。
 - 字段对应：`apiOrderSn` = 提交单号 `attempt_no`，`productId` = 供应商商品编码（上游商品 `id`），`number` = 手机号，`buyNum` 固定 `1`，`api` 固定 `api`；上游 `orderNo`（回调的 `orderSn`）存为供应商订单号。
 - 签名：请求体 `{data, sign, timestamp(13 位毫秒), appId, appKey}`，只算 `data`：去掉 null 和空串，按名升序拼 `keyvalue`（无分隔符），前面拼 `appKey + timestamp`，md5 小写。原始报文不记 `appKey`。
-- 回调验证：`callbackUrl` = 回调地址 + `?token=HMAC-SHA256(提交单号, appKey) 前 32 位`；回调按 `apiOrderSn` 重算比对，不对回 `fail`（HTTP 400，上游会重推，最多 5 次），通过回 `success`。
+- 回调：不带签名，也没法查单确认，改为校验来源 IP——来源 IP（按 `TRUSTED_PROXIES` 取真实地址）不在「上游回调 IP」里、或没填的回 `fail`（HTTP 400，上游会重推，最多 5 次）；IP 对了按 `apiOrderSn` 找到提交就直接按状态处理，回 `success`。
 - 结果判定：下单 `code=200` 且 `data.success=true` 算受理；`success=false` 和其他 code 判失败换下一家；`code=200` 却没有 `data.success`、没拿到返回（网络异常、返回无法解析或没有 `code`）立即转异常并标为人工处理单（见 2.5）。回调 `orderStatus` `3` 已完成成功、`4` 已取消失败、`1` 已支付 / `5` 正在充值和其他处理中。
 - 查单：定时 / 人工查单不发请求，按处理中只记录；一直没回调的订单照常超时，人工到上游后台核实后在后台确认成功 / 失败。
 - 上游商品列表：每页 100 条逐页取完；`carrier` 取值文档没写全，按商品名里的运营商名认；`status=1` 且库存不为 0 才算上架；`categoryName`、`productSn` 作为补充说明。

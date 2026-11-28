@@ -13,7 +13,9 @@ declare(strict_types=1);
 namespace App\Supplier\Driver;
 
 use App\Enum\Operator;
+use App\Network\ClientIpResolver;
 use App\Network\HttpClient;
+use App\Network\IpAddress;
 use App\Supplier\CallbackResult;
 use App\Supplier\ProvidesUpstreamProducts;
 use App\Supplier\RechargeRequest;
@@ -33,8 +35,8 @@ use Throwable;
  * - apiOrderSn 传提交单号 attempt_no，number 传手机号，productId 传供应商商品编码（上游商品 id），buyNum 固定 1，api 固定 api；
  * - 全部接口 POST JSON：{data: 业务参数, sign, timestamp(13 位毫秒), appId, appKey}；签名只算 data：去掉 null 和空串，
  *   按名升序拼 keyvalue（没有分隔符），前面拼 appKey + timestamp，md5 小写；
- * - 回调不带签名、又没法查单确认：每单的 callbackUrl 后面加 token = HMAC-SHA256(提交单号, appKey) 前 32 位，
- *   回调时按 apiOrderSn 重算比对，对不上回 fail；
+ * - 回调不带签名、又没法查单确认：只认后台填的上游回调 IP（callback_ips，可以写 CIDR，来源 IP 按 TRUSTED_PROXIES
+ *   取真实地址），别的来源回 fail；IP 对了按 apiOrderSn 找到提交就直接采用；
  * - 下单 code=200 且 data.success=true 算受理；code=200 但 success=false 和其他 code 判失败换下一家；
  *   网络异常、返回无法解析、没有 code、code=200 却没有 data.success 转异常人工处理；
  * - 回调 orderStatus 3 已完成成功、4 已取消失败，1 已支付 / 5 正在充值和其他处理中；
@@ -59,11 +61,11 @@ class KasushouDriver implements SupplierDriverInterface, ProvidesUpstreamProduct
 
     private const MAX_PAGES = 50;
 
-    /** 回调地址上带的校验参数名 */
-    private const TOKEN_PARAM = 'token';
-
     #[Inject]
     protected HttpClient $http;
+
+    #[Inject]
+    protected ClientIpResolver $clientIpResolver;
 
     public function code(): string
     {
@@ -83,18 +85,18 @@ class KasushouDriver implements SupplierDriverInterface, ProvidesUpstreamProduct
             ['key' => 'app_key', 'label' => 'appKey', 'type' => 'secret', 'required' => true],
             ['key' => 'user_id', 'label' => '用户 ID（查余额用）', 'type' => 'text', 'required' => false, 'placeholder' => '上游提供的 userId，不填查不了余额'],
             ['key' => 'category_ids', 'label' => '余额分类 ID', 'type' => 'text', 'required' => false, 'placeholder' => '选填，多个用英文逗号分隔，如 34,35'],
+            ['key' => 'callback_ips', 'label' => '上游回调 IP', 'type' => 'text', 'required' => true, 'placeholder' => '对方服务器 IP，多个用英文逗号分隔，可写网段如 1.2.3.0/24；只接受这些 IP 的回调'],
         ];
     }
 
     public function recharge(RechargeRequest $request): RechargeResult
     {
-        $appKey = $request->config['app_key'] ?? '';
         [$sent, $response] = $this->call($request->config, self::PATH_CREATE_ORDER, [
             'productId' => self::number($request->externalCode),
             'number' => self::number($request->mobile),
             'buyNum' => 1,
             'apiOrderSn' => $request->attemptNo,
-            'callbackUrl' => self::callbackUrl($request->config['notify_url'] ?? '', $request->attemptNo, $appKey),
+            'callbackUrl' => $request->config['notify_url'] ?? '',
             'api' => 'api',
         ], 10.0);
         $body = $this->decode($response['body']);
@@ -128,6 +130,9 @@ class KasushouDriver implements SupplierDriverInterface, ProvidesUpstreamProduct
 
     public function parseCallback(ServerRequestInterface $request, array $config): CallbackResult
     {
+        if (! $this->fromAllowedIp($request, $config)) {
+            return new CallbackResult(false, 'fail');
+        }
         $raw = (string) $request->getBody();
         $params = json_decode($raw, true);
         if (! is_array($params)) {
@@ -135,9 +140,7 @@ class KasushouDriver implements SupplierDriverInterface, ProvidesUpstreamProduct
         }
         $params = (is_array($params) ? $params : []) + $request->getQueryParams();
         $attemptNo = is_scalar($params['apiOrderSn'] ?? null) ? trim((string) $params['apiOrderSn']) : '';
-        $token = $request->getQueryParams()[self::TOKEN_PARAM] ?? null;
-        $appKey = $config['app_key'] ?? '';
-        if ($attemptNo === '' || $appKey === '' || ! is_string($token) || ! hash_equals(self::token($attemptNo, $appKey), $token)) {
+        if ($attemptNo === '') {
             return new CallbackResult(false, 'fail');
         }
         $orderNo = $this->orderNo($params, 'orderSn');
@@ -214,23 +217,23 @@ class KasushouDriver implements SupplierDriverInterface, ProvidesUpstreamProduct
     }
 
     /**
-     * 回调地址上带的校验值：只有我们知道 appKey，伪造回调算不出来。
+     * 回调来源是不是后台填的上游回调 IP；没填一律不认。
+     *
+     * @param array<string, string> $config
      */
-    public static function token(string $attemptNo, string $appKey): string
+    private function fromAllowedIp(ServerRequestInterface $request, array $config): bool
     {
-        return substr(hash_hmac('sha256', $attemptNo, $appKey), 0, 32);
-    }
-
-    /**
-     * 自动生成的回调地址后面加上这一单的 token；没配回调域名（地址为空）时原样返回。
-     */
-    public static function callbackUrl(string $notifyUrl, string $attemptNo, string $appKey): string
-    {
-        if ($notifyUrl === '') {
-            return '';
+        $ip = $this->clientIpResolver->resolve($request);
+        if ($ip === null) {
+            return false;
+        }
+        foreach (preg_split('/[\s,，;；]+/u', $config['callback_ips'] ?? '') ?: [] as $range) {
+            if ($range !== '' && IpAddress::inRange($ip, $range)) {
+                return true;
+            }
         }
 
-        return $notifyUrl . (str_contains($notifyUrl, '?') ? '&' : '?') . self::TOKEN_PARAM . '=' . self::token($attemptNo, $appKey);
+        return false;
     }
 
     /**
