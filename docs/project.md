@@ -464,7 +464,9 @@ app/Supplier/
     ├── QylmDriver.php            # QYLM 卡站话费 API（docs/QYLM开放接口对接文档-代理端下单-V1.0.md）
     ├── YbDriver.php              # YB 话费 API（docs/YB接口文档-2026.md）
     ├── JideshengDriver.php       # 记得省话费 API（docs/记得省.md）
-    ├── KasushouDriver.php        # 卡速售话费 API（docs/卡速售.md）
+    ├── JiedianDriver.php         # 节点话费 API（docs/节点.md）
+    ├── KasushouDriver.php        # 卡速售 2.0 话费 API（docs/卡速售2.0API接口文档.md）
+    ├── ZhijieyiDriver.php        # 智界奕话费 API（docs/智界奕.md）
     └── XxxDriver.php             # 每家供应商一个
 ```
 
@@ -650,18 +652,39 @@ app/Supplier/
 - 签名：去掉 `sign`、null 和空串（数字 0 参与），按名 ASCII 升序拼 `k=v&...`，末尾拼 `&secretKey=`，md5 大写；带 13 位毫秒 `timestamp`。回调用同一算法验签，通过后直接按回调里的状态处理，回 `success`。
 - 结果判定：下单 `code=0` 算受理；`3001` 重复提交按处理中（上游已有这笔单）；`9000` 服务错误和没拿到返回（网络异常、返回无法解析或没有 `code`）立即转异常并标为人工处理单（见 2.5）；其他 code 判失败换下一家。查单 / 回调 `SUCCESS` 成功、`FAILED` 失败（含撤单退款、返销）、`CREATED` / `PROCESSING` / `PENDING_SUPPLEMENT` 处理中；查单 `2003` 查不到只记录（标记查无此单，异常订单人工查单时置失败并通知商户，见 2.5）。
 
-### 7.16 卡速售（驱动 `kasushou`）
+### 7.16 节点（驱动 `jiedian`）
 
-上游文档 `docs/卡速售.md`（由上游给的 `docs/卡速售接口.docx` 整理，最后是对接方式、结果判定表和待确认事项）：下单、余额、商品列表、结果回调，全部 POST JSON。只接话费。**上游没有查单接口，回调也不带签名。** 2026-11-28 接入。
+2026-11-28 接入时误记为「卡速售」（驱动 `kasushou`），2026-11-29 更正为节点：驱动编码改成 `jiedian`，迁移 `2026_11_29_100000_rename_kasushou_driver_to_jiedian` 把已建的供应商一起改过去（部署时要先跑 `migrate`）；真正的卡速售见 7.17。
+
+上游文档 `docs/节点.md`（由上游给的 `docs/节点接口.docx` 整理，最后是对接方式、结果判定表和待确认事项）：下单、余额、商品列表、结果回调，全部 POST JSON。只接话费。**上游没有查单接口，回调也不带签名。** 2026-11-28 接入。
 
 - 接口参数：接口域名（不含 `/prod-api`）、`appId`、`appKey`；选填用户 ID（`userId`，查余额用）、余额分类 ID（`categoryIds`）；**必填上游回调 IP**（对方服务器 IP，逗号分隔，可写网段）。回调地址自动生成，每单随下单传 `callbackUrl`（见 4.2）。
 - 字段对应：`apiOrderSn` = 提交单号 `attempt_no`，`productId` = 供应商商品编码（上游商品 `id`），`number` = 手机号，`buyNum` 固定 `1`，`api` 固定 `api`；上游 `orderNo`（回调的 `orderSn`）存为供应商订单号。
 - 签名：请求体 `{data, sign, timestamp(13 位毫秒), appId, appKey}`，只算 `data`：去掉 null 和空串，按名升序拼 `keyvalue`（无分隔符），前面拼 `appKey + timestamp`，md5 小写。原始报文不记 `appKey`。
 - 回调：不带签名，也没法查单确认，改为校验来源 IP——来源 IP（按 `TRUSTED_PROXIES` 取真实地址）不在「上游回调 IP」里、或没填的回 `fail`（HTTP 400，上游会重推，最多 5 次）；IP 对了按 `apiOrderSn` 找到提交就直接按状态处理，回 `success`。
 - 结果判定：下单 `code=200` 且 `data.success=true` 算受理；`success=false` 和其他 code 判失败换下一家；`code=200` 却没有 `data.success`、没拿到返回（网络异常、返回无法解析或没有 `code`）立即转异常并标为人工处理单（见 2.5）。回调 `orderStatus` `3` 已完成成功、`4` 已取消失败、`1` 已支付 / `5` 正在充值和其他处理中。
-- 成功后又回调「已取消」（2026-11-28 定，只对卡速售）：不退款，订单从成功转异常并标为人工处理单（利润清空、`notify_round + 1` 作废排队中的商户通知），人工到上游核实后确认成功或失败；已手动回调过的订单照旧只记 error 日志。其他供应商成功后又报失败仍是只记日志、人工冲正。实现：驱动给结果打 `RechargeResult::asAbnormalIfSucceeded()`，`OrderProcessService::markAbnormalAfterReversal()` 处理。
+- 成功后又回调「已取消」（2026-11-28 定，只对节点和 7.17 卡速售）：不退款，订单从成功转异常并标为人工处理单（利润清空、`notify_round + 1` 作废排队中的商户通知），人工到上游核实后确认成功或失败；已手动回调过的订单照旧只记 error 日志。其他供应商成功后又报失败仍是只记日志、人工冲正。实现：驱动给结果打 `RechargeResult::asAbnormalIfSucceeded()`，`OrderProcessService::markAbnormalAfterReversal()` 处理。
 - 查单：定时 / 人工查单不发请求，按处理中只记录；一直没回调的订单照常超时，人工到上游后台核实后在后台确认成功 / 失败。
 - 上游商品列表：每页 100 条逐页取完；`carrier` 取值文档没写全，按商品名里的运营商名认；`status=1` 且库存不为 0 才算上架；`categoryName`、`productSn` 作为补充说明。
+
+### 7.17 卡速售（驱动 `kasushou2`）
+
+上游文档 `docs/卡速售2.0API接口文档.md`（最后是对接方式、结果判定表和待确认事项）：下单、订单详情（查单）、余额、商品列表、订单异步回调，全部 POST JSON。只接话费，不接撤单、售后、商品变更通知。2026-11-29 接入。编码不用 `kasushou`（以前误用在节点上，见 7.16），免得没跑迁移的老供应商被接到这里。
+
+- 接口参数：平台域名（不含 `/api/v1`）、接口 APPID（请求头 `UserId`）、apikey；选填「下单校验进价」（校验时 `safe_price` 传成本价）。回调地址自动生成，每单随下单传 `url`（见 4.2）。
+- 字段对应：`external_orderno` = 提交单号 `attempt_no`，`id` = 供应商商品编码（上游商品 ID），`quantity` 固定 `1`，`attach.recharge_account` = 手机号；上游 `ordersn` 存为供应商订单号；查单按 `external_orderno`。
+- 签名：请求体按名升序 JSON（不转义斜杠和中文，空参数 `{}`），请求头 `Sign = sha1(Timestamp + 请求体 + apikey)`、13 位毫秒 `Timestamp`、`UserId`；签名的就是发出去的请求体。回调去掉 `sign`、`card_list`、`express_list` 按名升序 `json_encode($post, 256)`，`sha1(time + JSON + apikey)` 验签，通过回 `ok`。
+- 结果判定：下单 `code=200` 按 `data.status`；`400` 和其他 code 判失败换下一家；`500` 未知错误（2026-11-29 定）和没拿到返回立即转异常并标为人工处理单（见 2.5）。查单 / 回调 `status` `3` 成功，`4` 取消交易 / `5` 已退款失败，`1` / `2` / `-1` 和其他处理中；查单列表里没有这笔只记录（标记查无此单）。成功后又来 `4` / `5`（2026-11-29 定）：和 7.16 一样转异常人工处理，不退款。
+- 上游商品列表：每页 100 条逐页取完；没有运营商字段，按商品名里的运营商名认；`status=1` 且库存不为 0 才算上架；`goods_type` 作为补充说明。
+
+### 7.18 智界奕（驱动 `zhijieyi`）
+
+上游文档 `docs/智界奕.md`（由上游给的 `docs/智界奕充值接口对接文档(2).docx` 整理，最后是对接方式、结果判定表和待确认事项）：创建订单、订单查询、余额、异步通知，全部表单 POST、返回 JSON。只接话费，不接退单、撤单、短信验证，没有商品列表接口。2026-11-29 接入。
+
+- 接口参数：接口地址（`https://api.zhijieyi.com`）、商户 ID `mchId`、商户秘钥；服务器出口 IP 要加到上游白名单；回调地址自动生成，每单随下单传 `notifyUrl`（见 4.2）。
+- 字段对应：`mchOrderNo` = 提交单号 `attempt_no`，`productId` = 供应商商品编码（面额编码或面额 ID），`account` = 手机号，`money` = 面值，`num` 不传；上游 `sysOrderNo` 存为供应商订单号；查单按 `mchOrderNo`，`createTime` 传提交时间（北京时间）。
+- 签名：去掉 `sign`、`notifyUrl` 和空值，按名 ASCII 升序拼 `k=v&...`，末尾拼 `&key=秘钥`，md5 小写；回调同一算法验签（`certificate` 不参与），通过回 `success`。
+- 结果判定：下单 `code=1` 受理；`99` 订单已存在、`9999` 系统异常按处理中等查单；其他 code 判失败换下一家；没拿到返回立即转异常并标为人工处理单（见 2.5）。查单 / 回调 `status` `2` 成功、`3` 失败、其他处理中（卡单）；查单 `code=3` 订单不存在：提交（`RechargeRequest::$submittedAt`）不满 2 分钟只记录，满 2 分钟判失败（文档说下单 2 分钟后可安全置失败）——处理中的换下一家，超时的直接失败退款，人工处理单照 2.5 只记录；其他 code 只记录。
 
 ## 8. 权限
 

@@ -22,8 +22,10 @@ use App\Security\Encrypter;
 use App\Security\OpenApiSigner;
 use App\Service\Order\OrderDispatcher;
 use App\Service\Order\OrderProcessService;
+use App\Supplier\Driver\JiedianDriver;
 use App\Supplier\Driver\KasushouDriver;
 use App\Supplier\RechargeRequest;
+use App\Supplier\RechargeResult;
 use App\Supplier\RechargeStatus;
 use App\Supplier\SupplierDriverRegistry;
 use App\Supplier\UnclearResultException;
@@ -31,8 +33,6 @@ use Hyperf\Context\ApplicationContext;
 use Hyperf\Contract\ApplicationInterface;
 use Hyperf\Di\Container;
 use Hyperf\Di\Definition\DefinitionSourceFactory;
-use Hyperf\HttpMessage\Server\Request;
-use Hyperf\HttpMessage\Stream\SwooleStream;
 use Hyperf\Testing\Client;
 use HyperfTest\Cases\Admin\CreatesCatalog;
 use HyperfTest\HttpTestCase;
@@ -43,7 +43,7 @@ use RuntimeException;
 use function Hyperf\Support\make;
 
 /**
- * 卡速售驱动：appKey + timestamp + keyvalue 的 md5 签名、下单、余额、商品列表、回调（docs/卡速售.md 最后一节）。
+ * 卡速售 2.0 驱动：sha1(时间戳 + JSON + apikey) 签名、下单、查单、余额、商品列表、回调验签（docs/卡速售2.0API接口文档.md 最后一节）。
  *
  * @internal
  * @coversNothing
@@ -54,12 +54,9 @@ class KasushouDriverTest extends HttpTestCase
 
     private const CONFIG = [
         'api_url' => 'https://kss.test/',
-        'app_id' => 'kss_app',
-        'app_key' => 'kss_key',
-        'user_id' => '15',
-        'category_ids' => '34,35',
-        // 测试客户端的来源地址是 127.0.0.1
-        'callback_ips' => '10.0.0.9, 127.0.0.1',
+        'user_id' => '10086',
+        'api_key' => 'kss_apikey',
+        'safe_price' => '0',
         'notify_url' => 'https://pb.test/notify/supplier/kss',
     ];
 
@@ -83,59 +80,68 @@ class KasushouDriverTest extends HttpTestCase
 
     public function testRegistered()
     {
-        $this->assertInstanceOf(KasushouDriver::class, make(SupplierDriverRegistry::class)->find('kasushou'));
+        $registry = make(SupplierDriverRegistry::class);
+        $this->assertInstanceOf(KasushouDriver::class, $registry->find('kasushou2'));
+        // 以前误叫卡速售的是节点，旧编码不再对应任何驱动
+        $this->assertInstanceOf(JiedianDriver::class, $registry->find('jiedian'));
+        $this->assertNull($registry->find('kasushou'));
     }
 
-    public function testSignMatchesDocument()
+    public function testBodyAndSignFollowDocument()
     {
-        // 文档各接口请求示例里的签名
-        $data = [
-            'productId' => 31, 'number' => 17636618110, 'buyNum' => 1, 'apiOrderSn' => '20251114',
-            'callbackUrl' => 'https://605d71f4.r5.cpolar.top/module-api/external/product/getProductInfo', 'api' => 'api',
-        ];
-        $this->assertSame('cb109f0bc4c93be8b85985a9cbc9bd1e', KasushouDriver::sign($data, 'e61384f551704865b11edb41d0a97d42', 1763974149213));
-        $key = '199761066f8b4d04b8b5c06fcf0523ea';
-        $this->assertSame('2b45e1fd8a3a2ca9462d435669abef86', KasushouDriver::sign(['pageNum' => 1, 'pageSize' => 10, 'productName' => null, 'productSn' => null, 'status' => null], $key, 1764929609790));
-        $this->assertSame('1134f62fb46a2f37fece9212e31a8dcc', KasushouDriver::sign(['id' => 1], $key, 1764929681853));
-        $this->assertSame('2f0811f6671e7e8912b27af494b50819', KasushouDriver::sign(['categoryName' => null], $key, 1764929783081));
-        $this->assertSame('75d485640f464961c402b601b10add4c', KasushouDriver::sign(['userId' => 15, 'categoryIds' => null], $key, '1764930066088'));
-        // 空串不参与，数字 0 参与
-        $this->assertSame(md5('k1a0b1'), KasushouDriver::sign(['b' => '1', 'a' => 0, 'c' => ''], 'k', 1));
+        // 文档「签名规范」示例：按名升序的 JSON，空串也参与
+        $body = KasushouDriver::encodeBody(['ordersn' => 'D100759082558859640832', 'external_orderno' => '', 'day' => 10]);
+        $this->assertSame('{"day":10,"external_orderno":"","ordersn":"D100759082558859640832"}', $body);
+        $this->assertSame(sha1('1696645385740' . $body . 'secret'), KasushouDriver::sign('1696645385740', $body, 'secret'));
+        // 空参数传 {}；斜杠和中文不转义；只排第一层
+        $this->assertSame('{}', KasushouDriver::encodeBody([]));
+        $this->assertSame(
+            '{"attach":{"recharge_account":"111111","lblName1":"222222"},"external_orderno":"D1","id":1,"quantity":1,"url":"http://demo.kasushou.com/notify"}',
+            KasushouDriver::encodeBody(['url' => 'http://demo.kasushou.com/notify', 'quantity' => 1, 'id' => 1, 'external_orderno' => 'D1', 'attach' => ['recharge_account' => '111111', 'lblName1' => '222222']]),
+        );
+        // 回调：去掉 sign / card_list / express_list，json_encode($post, 256)
+        $params = ['time' => '1695072521534', 'status' => '3', 'recharge_hints' => '充值成功/到账', 'ordersn' => 'API1', 'sign' => 'x', 'card_list' => '[]'];
+        $this->assertSame(
+            sha1('1695072521534{"ordersn":"API1","recharge_hints":"充值成功\/到账","status":"3","time":"1695072521534"}secret'),
+            KasushouDriver::callbackSign($params, 'secret'),
+        );
     }
 
     public function testRechargeSendsSignedJsonAndMapsReplies()
     {
-        $this->respond($this->reply(200, ['success' => true, 'orderNo' => '20251124164921668611', 'message' => '下单成功', 'orderId' => 34668, 'apiOrderSn' => 'A0001'], '下单成功'));
+        $this->respond($this->reply(200, ['ordersn' => 'API0919', 'external_orderno' => 'A0001', 'total_price' => 98.5, 'status' => 1]));
         $result = $this->driver()->recharge($this->request());
-        $this->assertSame([RechargeStatus::Processing, false, '20251124164921668611'], [$result->status, $result->callFailed, $result->supplierOrderNo]);
+        $this->assertSame([RechargeStatus::Processing, false, 'API0919'], [$result->status, $result->callFailed, $result->supplierOrderNo]);
         $sent = $this->http->requests[0];
-        $this->assertSame(['POST_JSON', 'https://kss.test/prod-api/module-api/external/order/createOrder'], [$sent['method'], $sent['url']]);
-        $payload = $sent['payload'];
-        $data = (array) $payload['data'];
-        $this->assertSame(['productId' => 31, 'number' => 13800138000, 'buyNum' => 1, 'apiOrderSn' => 'A0001', 'callbackUrl' => self::CONFIG['notify_url'], 'api' => 'api'], $data);
-        $this->assertSame(['kss_app', 'kss_key'], [$payload['appId'], $payload['appKey']]);
-        $this->assertSame(13, strlen((string) $payload['timestamp']), '13 位毫秒时间戳');
-        $this->assertSame(KasushouDriver::sign($data, 'kss_key', $payload['timestamp']), $payload['sign']);
-        $logged = json_decode((string) $result->request, true);
-        $this->assertSame('A0001', $logged['data']['apiOrderSn'], '记下发出的参数');
-        $this->assertArrayNotHasKey('appKey', $logged, '原始报文里不记 appKey');
-        $this->assertArrayNotHasKey('sign', $logged);
+        $this->assertSame(['POST_RAW', 'https://kss.test/api/v1/order/buy'], [$sent['method'], $sent['url']]);
+        $body = $sent['payload']['body'];
+        $this->assertSame('{"attach":{"recharge_account":"13800138000"},"external_orderno":"A0001","id":2909,"quantity":1,"url":"https://pb.test/notify/supplier/kss"}', $body);
+        $headers = $sent['payload']['headers'];
+        $this->assertSame(['10086', 13], [$headers['UserId'], strlen($headers['Timestamp'])]);
+        $this->assertSame(KasushouDriver::sign($headers['Timestamp'], $body, 'kss_apikey'), $headers['Sign'], '签的就是发出去的请求体');
+        $this->assertSame($body, $result->request, '原始报文记请求体');
 
-        // 明确说没成功、其他 code：判失败换下一家
-        $this->respond($this->reply(200, ['success' => false, 'message' => '商品已下架']));
+        // 选了校验进价：safe_price 传成本价
+        $this->http->requests = [];
+        $this->respond($this->reply(200, ['ordersn' => 'API0920', 'status' => 2]));
+        $this->driver()->recharge($this->request(['safe_price' => '1'] + self::CONFIG));
+        $this->assertSame('98.80', json_decode($this->http->requests[0]['payload']['body'], true)['safe_price']);
+
+        // 下单就出了结果
+        $this->respond($this->reply(200, ['ordersn' => 'API0921', 'status' => 3]));
+        $this->assertSame(RechargeStatus::Success, $this->driver()->recharge($this->request())->status);
+        $this->respond($this->reply(200, ['ordersn' => 'API0922', 'status' => 4, 'recharge_hints' => '库存不足']));
+        $this->assertSame([RechargeStatus::Failed, '上游取消交易：库存不足'], [($r = $this->driver()->recharge($this->request()))->status, $r->message]);
+
+        // 400：失败换下一家
+        $this->respond($this->reply(400, null, '余额不足'));
         $result = $this->driver()->recharge($this->request());
-        $this->assertSame([RechargeStatus::Failed, '上游下单失败：商品已下架'], [$result->status, $result->message]);
-        foreach ([500 => '余额不足', 401 => '签名错误'] as $code => $message) {
-            $this->respond($this->reply($code, null, $message));
+        $this->assertSame([RechargeStatus::Failed, '上游拒单：[400] 余额不足'], [$result->status, $result->message]);
+        // 500 未知错误、没拿到返回值：不知道建没建单，转人工
+        foreach ([[200, (string) json_encode($this->reply(500, null, '未知错误'))], [502, '<html>Bad Gateway</html>'], [200, '{"msg":"x"}']] as [$status, $raw]) {
+            $this->http->responses = [['status' => $status, 'body' => $raw]];
             $result = $this->driver()->recharge($this->request());
-            $this->assertSame(RechargeStatus::Failed, $result->status, (string) $code);
-            $this->assertStringContainsString("[{$code}] {$message}", (string) $result->message);
-        }
-        // 没拿到返回值、code=200 却没有 data.success：不知道建没建单，转人工
-        foreach ([[502, '<html>Bad Gateway</html>'], [200, '{"msg":"x"}'], [200, (string) json_encode($this->reply(200, null, '下单成功'))]] as [$status, $body]) {
-            $this->http->responses = [['status' => $status, 'body' => $body]];
-            $result = $this->driver()->recharge($this->request());
-            $this->assertSame([RechargeStatus::Processing, true], [$result->status, $result->callFailed], $body);
+            $this->assertSame([RechargeStatus::Processing, true], [$result->status, $result->callFailed], $raw);
         }
         // 连不上：带着请求报文报调用异常
         $this->http->responses = [['exception' => 'cURL error 28: timed out']];
@@ -144,150 +150,106 @@ class KasushouDriverTest extends HttpTestCase
             $this->fail('应该抛异常');
         } catch (UnclearResultException $e) {
             $this->assertTrue($e->result->callFailed);
-            $this->assertSame('A0001', json_decode((string) $e->result->request, true)['data']['apiOrderSn']);
+            $this->assertSame('A0001', json_decode((string) $e->result->request, true)['external_orderno']);
         }
     }
 
-    public function testQueryDoesNotCallUpstream()
+    public function testQueryMapsStatuses()
     {
-        $result = $this->driver()->query(new RechargeRequest('A0001', '13800138000', 100, 'cmcc', '广东', '31', self::CONFIG, 'S1'));
-        $this->assertSame([RechargeStatus::Processing, false, false, 'S1'], [$result->status, $result->callFailed, $result->notFound, $result->supplierOrderNo]);
-        $this->assertStringContainsString('没有查单接口', (string) $result->message);
-        $this->assertSame([], $this->http->requests);
+        $cases = ['3' => RechargeStatus::Success, '4' => RechargeStatus::Failed, '5' => RechargeStatus::Failed, '1' => RechargeStatus::Processing, '2' => RechargeStatus::Processing, '-1' => RechargeStatus::Processing];
+        foreach ($cases as $status => $expected) {
+            $result = $this->queryWith($this->reply(200, [$this->order((int) $status, 'A0001')]));
+            $this->assertSame([$expected, 'D1007', false], [$result->status, $result->supplierOrderNo, $result->notFound], (string) $status);
+            $this->assertSame($expected === RechargeStatus::Failed, $result->abnormalIfSucceeded, '取消 / 退款在已成功时转人工');
+        }
+        $this->assertSame('上游已退款：订单已取消，资金已退回商城余额！', $this->queryWith($this->reply(200, [$this->order(5, 'A0001')]))->message);
+        $this->assertSame('https://kss.test/api/v1/order/info', $this->http->requests[0]['url']);
+        $this->assertSame('{"external_orderno":"A0001"}', $this->http->requests[0]['payload']['body']);
+
+        // 列表里没有这笔：只记录，标记查无此单
+        foreach ([$this->reply(200, []), $this->reply(200, [$this->order(3, 'OTHER')])] as $body) {
+            $result = $this->queryWith($body);
+            $this->assertSame([RechargeStatus::Processing, true], [$result->status, $result->notFound]);
+        }
+        // 报错、无法解析：处理中
+        foreach ([$this->reply(400, null, '签名错误'), $this->reply(500, null, '未知错误')] as $body) {
+            $result = $this->queryWith($body);
+            $this->assertSame([RechargeStatus::Processing, false], [$result->status, $result->notFound]);
+            $this->assertStringStartsWith('查单未拿到明确结果', (string) $result->message);
+        }
     }
 
     public function testBalanceAndProducts()
     {
-        $this->respond($this->reply(200, '772333.00', '操作成功'));
-        $this->assertSame('772333.00', $this->driver()->balance(self::CONFIG));
-        $sent = $this->http->requests[0];
-        $this->assertSame('https://kss.test/prod-api/module-api/external/userCategoryBalance/balance', $sent['url']);
-        $this->assertSame(['userId' => 15, 'categoryIds' => '34,35'], (array) $sent['payload']['data']);
+        $this->respond($this->reply(200, ['balance' => '8888.88']));
+        $this->assertSame('8888.88', $this->driver()->balance(self::CONFIG));
+        $this->assertSame(['https://kss.test/api/v1/user/info', '{}'], [$this->http->requests[0]['url'], $this->http->requests[0]['payload']['body']]);
 
-        // 不填分类不发 categoryIds
         $this->http->requests = [];
-        $this->respond($this->reply(200, '1.5'));
-        $this->assertSame('1.5', $this->driver()->balance(['category_ids' => ''] + self::CONFIG));
-        $this->assertSame(['userId' => 15], (array) $this->http->requests[0]['payload']['data']);
-
-        // 两页取完
-        $this->http->requests = [];
-        $rows = array_map(fn (int $i) => $this->product($i, "官方快充-移动{$i}元"), range(1, 100));
+        $rows = array_map(fn (int $i) => $this->goods($i, "移动话费{$i}元"), range(1, 100));
         $this->http->responses = [
-            ['status' => 200, 'body' => (string) json_encode(['total' => 102, 'rows' => $rows, 'code' => 200, 'msg' => '查询成功'], JSON_UNESCAPED_UNICODE)],
-            ['status' => 200, 'body' => (string) json_encode(['total' => 102, 'rows' => [
-                $this->product(101, '框架直充-联通100元', ['denomination' => '100.00', 'price' => '96.50', 'categoryName' => '框架直充', 'productSn' => 'LX0101']),
-                $this->product(102, '电信50', ['status' => '0']),
-            ], 'code' => 200, 'msg' => '查询成功'], JSON_UNESCAPED_UNICODE)],
+            ['status' => 200, 'body' => (string) json_encode($this->reply(200, ['list' => $rows, 'total' => 102]), JSON_UNESCAPED_UNICODE)],
+            ['status' => 200, 'body' => (string) json_encode($this->reply(200, ['list' => [
+                $this->goods(101, '联通话费100元', ['face_value' => '100.00', 'goods_price' => '96.50']),
+                $this->goods(102, '电信话费50元', ['status' => 2]),
+            ], 'total' => 102]), JSON_UNESCAPED_UNICODE)],
         ];
         $products = array_map(static fn ($p) => $p->toArray(), $this->driver()->upstreamProducts(self::CONFIG));
         $this->assertCount(102, $products);
-        $this->assertSame(['code' => '1', 'name' => '官方快充-移动1元', 'price' => '50.00', 'face_value' => 50, 'operators' => ['cmcc'], 'on_sale' => true, 'note' => '官方快充 / LX0001'], $products[0]);
-        $this->assertSame(['code' => '101', 'name' => '框架直充-联通100元', 'price' => '96.50', 'face_value' => 100, 'operators' => ['cucc'], 'on_sale' => true, 'note' => '框架直充 / LX0101'], $products[100]);
-        $this->assertSame([['ctcc'], false], [$products[101]['operators'], $products[101]['on_sale']], '下架');
-        $this->assertSame('https://kss.test/prod-api/module-api/external/product/pageList', $this->http->requests[0]['url']);
-        $this->assertSame([['pageNum' => 1, 'pageSize' => 100], ['pageNum' => 2, 'pageSize' => 100]], array_map(static fn ($r) => (array) $r['payload']['data'], $this->http->requests));
+        $this->assertSame(['code' => '1', 'name' => '移动话费1元', 'price' => '49.50', 'face_value' => 50, 'operators' => ['cmcc'], 'on_sale' => true, 'note' => '虚拟商品'], $products[0]);
+        $this->assertSame(['code' => '101', 'name' => '联通话费100元', 'price' => '96.50', 'face_value' => 100, 'operators' => ['cucc'], 'on_sale' => true, 'note' => '虚拟商品'], $products[100]);
+        $this->assertSame([['ctcc'], false], [$products[101]['operators'], $products[101]['on_sale']], '暂停销售');
+        $this->assertSame(['{"limit":100,"page":1}', '{"limit":100,"page":2}'], array_map(static fn ($r) => $r['payload']['body'], $this->http->requests));
 
-        $this->respond(['total' => 0, 'rows' => [], 'code' => 200, 'msg' => '查询成功']);
-        $this->assertSame([], $this->driver()->upstreamProducts(self::CONFIG));
-
-        $this->respond($this->reply(500, null, '签名错误'));
-        try {
-            $this->driver()->upstreamProducts(self::CONFIG);
-            $this->fail('应该抛异常');
-        } catch (RuntimeException $e) {
-            $this->assertStringContainsString('[500] 签名错误', $e->getMessage());
-        }
-
-        // 没填用户 ID：查不了余额，也不发请求
-        $this->http->requests = [];
+        $this->respond($this->reply(400, null, '签名错误'));
         $this->expectException(RuntimeException::class);
-        try {
-            $this->driver()->balance(['user_id' => ''] + self::CONFIG);
-        } finally {
-            $this->assertSame([], $this->http->requests);
-        }
+        $this->driver()->upstreamProducts(self::CONFIG);
     }
 
-    public function testCallbackIsApplied()
+    public function testCallbackIsVerifiedAndApplied()
     {
         [$merchant, $product, $mobile, $supplier] = $this->scenario();
-        $this->respond($this->reply(200, ['success' => true, 'orderNo' => 'K20251124001']));
+        $this->respond($this->reply(200, ['ordersn' => 'API0919', 'status' => 1]));
         $order = $this->placeOrder($merchant, $product, $mobile);
         $this->process()->submit($order->id);
         $attempt = OrderAttempt::where('order_id', $order->id)->first();
-        $this->assertSame([Order::STATUS_PROCESSING, 'K20251124001'], [Order::find($order->id)->status, $attempt->supplier_order_no]);
-        $sent = (array) $this->http->requests[0]['payload']['data'];
-        $this->assertSame([31, self::CONFIG['notify_url']], [$sent['productId'], $sent['callbackUrl']]);
+        $this->assertSame([Order::STATUS_PROCESSING, 'API0919'], [Order::find($order->id)->status, $attempt->supplier_order_no]);
 
-        // 没有 apiOrderSn：拒绝，订单不变
+        // 签名不对、没签名：拒绝，订单不变
         $params = $this->callbackParams($attempt->attempt_no, '3');
-        $this->assertSame([400, 'fail'], $this->supplierCallback($supplier, ['apiOrderSn' => ''] + $params));
-        $this->assertSame(Order::STATUS_PROCESSING, Order::find($order->id)->status);
-
-        // 来源 IP 不在上游回调 IP 里：拒绝，订单不变
-        $supplier->update(['config' => make(Encrypter::class)->encrypt(json_encode(['callback_ips' => '10.0.0.9'] + self::CONFIG))]);
+        $this->assertSame([400, 'fail'], $this->supplierCallback($supplier, ['sign' => 'bad'] + $params));
         $this->assertSame([400, 'fail'], $this->supplierCallback($supplier, $params));
         $this->assertSame(Order::STATUS_PROCESSING, Order::find($order->id)->status);
-        $supplier->update(['config' => make(Encrypter::class)->encrypt(json_encode(self::CONFIG))]);
 
-        // 正在充值：照常应答，订单不变
-        $this->assertSame([200, 'success'], $this->supplierCallback($supplier, $this->callbackParams($attempt->attempt_no, '5')));
+        // 正在处理：照常应答，订单不变；不转义斜杠的签名也认
+        $processing = $this->callbackParams($attempt->attempt_no, '2');
+        $processing['sign'] = KasushouDriver::callbackSign($processing, 'kss_apikey', JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        $this->assertSame([200, 'ok'], $this->supplierCallback($supplier, $processing));
         $this->assertSame(Order::STATUS_PROCESSING, Order::find($order->id)->status);
 
-        // 已完成：订单成功
+        // 已完成：订单成功，不用再查单
         $this->http->requests = [];
-        $this->assertSame([200, 'success'], $this->supplierCallback($supplier, $params));
+        $this->assertSame([200, 'ok'], $this->supplierCallback($supplier, $this->signed($params)));
         $this->assertSame(Order::STATUS_SUCCESS, Order::find($order->id)->status);
         $this->assertSame([], $this->http->requests);
 
-        // 成功后又回调已取消：不退款，订单转异常人工处理单，利润清掉，排队中的通知作废
+        // 成功后又回调已退款：不退款，订单转异常人工处理
         $balance = (string) Merchant::find($merchant->id)->balance;
-        $round = (int) Order::find($order->id)->notify_round;
-        $this->assertSame([200, 'success'], $this->supplierCallback($supplier, $this->callbackParams($attempt->attempt_no, '4')));
+        $this->assertSame([200, 'ok'], $this->supplierCallback($supplier, $this->signed($this->callbackParams($attempt->attempt_no, '5'))));
         $after = Order::find($order->id);
-        $this->assertSame([Order::STATUS_ABNORMAL, true, null, null, $round + 1], [$after->status, $after->manual_only, $after->profit, $after->finished_at, (int) $after->notify_round]);
+        $this->assertSame([Order::STATUS_ABNORMAL, true], [$after->status, $after->manual_only]);
         $this->assertSame($balance, (string) Merchant::find($merchant->id)->balance, '不退款');
-        $this->assertSame(OrderAttempt::STATUS_SUCCESS, OrderAttempt::find($attempt->id)->status);
-        $this->assertStringContainsString('成功后又返回失败', (string) OrderAttempt::find($attempt->id)->message);
-
-        // 之后再来的回调只记录（人工处理单），不再改订单
-        $this->assertSame([200, 'success'], $this->supplierCallback($supplier, $this->callbackParams($attempt->attempt_no, '4')));
-        $this->assertSame(Order::STATUS_ABNORMAL, Order::find($order->id)->status);
-    }
-
-    public function testCallbackOnlyFromConfiguredIps()
-    {
-        $body = (string) json_encode($this->callbackParams('A0001', '3'));
-        $callback = function (string $ips, string $remoteAddr, array $headers = []) use ($body) {
-            $request = (new Request('POST', '/notify/supplier/kss', $headers + ['Content-Type' => 'application/json'], new SwooleStream($body)))
-                ->withServerParams(['remote_addr' => $remoteAddr]);
-
-            return $this->driver()->parseCallback($request, ['callback_ips' => $ips] + self::CONFIG);
-        };
-        // 单个 IP、网段、中文逗号和换行分隔都认
-        foreach ([['1.2.3.4', '1.2.3.4'], ['5.6.7.8，1.2.3.4', '1.2.3.4'], ["5.6.7.8\n1.2.3.0/24", '1.2.3.200']] as [$ips, $ip]) {
-            $result = $callback($ips, $ip);
-            $this->assertSame([true, 'success', 'A0001', RechargeStatus::Success], [$result->verified, $result->reply, $result->attemptNo, $result->result?->status], $ips);
-        }
-        // 不在名单里、没填名单、名单写错：一律拒绝
-        foreach ([['1.2.3.4', '1.2.3.5'], ['', '1.2.3.4'], ['1.2.3.0/24', '1.2.4.1'], ['abc', '1.2.3.4']] as [$ips, $ip]) {
-            $result = $callback($ips, $ip);
-            $this->assertSame([false, 'fail', null], [$result->verified, $result->reply, $result->result], "{$ips} / {$ip}");
-        }
-        // 没配 TRUSTED_PROXIES 时不信 X-Forwarded-For，伪造不了来源
-        $this->assertFalse($callback('1.2.3.4', '9.9.9.9', ['X-Forwarded-For' => '1.2.3.4'])->verified);
     }
 
     public function testCancelledCallbackMovesToNextSupplier()
     {
         [$merchant, $product, $mobile, $supplier] = $this->scenario();
-        $this->respond($this->reply(200, ['success' => true, 'orderNo' => 'K20251124002']));
+        $this->respond($this->reply(200, ['ordersn' => 'API0919', 'status' => 1]));
         $order = $this->placeOrder($merchant, $product, $mobile);
         $this->process()->submit($order->id);
         $attempt = OrderAttempt::where('order_id', $order->id)->first();
 
-        $this->assertSame([200, 'success'], $this->supplierCallback($supplier, $this->callbackParams($attempt->attempt_no, '4')));
+        $this->assertSame([200, 'ok'], $this->supplierCallback($supplier, $this->signed($this->callbackParams($attempt->attempt_no, '4'))));
         $this->assertSame(OrderAttempt::STATUS_FAILED, OrderAttempt::find($attempt->id)->status);
 
         // 只有这一家：失败退款
@@ -301,9 +263,9 @@ class KasushouDriverTest extends HttpTestCase
     private function scenario(): array
     {
         $supplier = $this->createSupplier(['广东']);
-        $supplier->update(['driver' => 'kasushou', 'config' => make(Encrypter::class)->encrypt(json_encode(self::CONFIG))]);
+        $supplier->update(['driver' => 'kasushou2', 'config' => make(Encrypter::class)->encrypt(json_encode(self::CONFIG))]);
         $supplierProduct = $this->createSupplierProduct($supplier, ['cmcc'], 100, '98.80');
-        $supplierProduct->update(['external_code' => '31']);
+        $supplierProduct->update(['external_code' => '2909']);
         $product = $this->createProduct([$supplierProduct->id => 1]);
         $merchant = $this->createMerchant('200.00');
         $this->openProduct($merchant, $product, ['cmcc' => '99.50']);
@@ -324,47 +286,92 @@ class KasushouDriverTest extends HttpTestCase
     }
 
     /**
-     * 照文档「回调参数文档」的字段造一份回调。
+     * 照文档「订单异步回调」的字段造一份回调（表单，值都是字符串）。
      *
-     * @return array<string, mixed>
+     * @return array<string, string>
      */
-    private function callbackParams(string $attemptNo, string $orderStatus): array
+    private function callbackParams(string $attemptNo, string $status): array
     {
-        return ['orderSn' => 'K20251124001', 'apiOrderSn' => $attemptNo, 'orderPrice' => 98.8, 'orderStatus' => $orderStatus];
+        return [
+            'external_orderno' => $attemptNo,
+            'ordersn' => 'API0919',
+            'status' => $status,
+            'has_back_money' => '0.00',
+            'total_price' => '98.80',
+            'recharge_hints' => '订单处理完成，期待您的下次光临 https://kasushou.com/',
+            'time' => '1695072521534',
+            'card_list' => '[]',
+        ];
     }
 
     /**
-     * @param array<string, mixed> $params
+     * @param array<string, string> $params
+     * @return array<string, string>
+     */
+    private function signed(array $params): array
+    {
+        return $params + ['sign' => KasushouDriver::callbackSign($params, 'kss_apikey')];
+    }
+
+    /**
+     * @param array<string, string> $params
      * @return array{0: int, 1: string}
      */
     private function supplierCallback(Supplier $supplier, array $params): array
     {
-        $response = $this->client->request('POST', "/notify/supplier/{$supplier->code}", ['json' => $params, 'headers' => ['Content-Type' => 'application/json']]);
+        $response = $this->client->request('POST', "/notify/supplier/{$supplier->code}", ['form_params' => $params, 'headers' => ['Content-Type' => 'application/x-www-form-urlencoded']]);
 
         return [$response->getStatusCode(), (string) $response->getBody()];
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function order(int $status, string $externalOrderNo): array
+    {
+        return [
+            'ordersn' => 'D1007', 'external_orderno' => $externalOrderNo, 'recharge_info' => [['n' => '充值账号', 'v' => '13800138000', 'k' => 'recharge_account']],
+            'recharge_hints' => '订单已取消，资金已退回商城余额！', 'status' => $status, 'total_price' => 98.8, 'has_back_money' => 0, 'card_list' => [],
+        ];
     }
 
     /**
      * @param array<string, mixed> $override
      * @return array<string, mixed>
      */
-    private function product(int $id, string $name, array $override = []): array
+    private function goods(int $id, string $name, array $override = []): array
     {
         return $override + [
-            'id' => $id, 'productSn' => sprintf('LX%04d', $id), 'productName' => $name, 'categoryName' => '官方快充', 'productType' => '1',
-            'brandName' => null, 'carrier' => '1', 'price' => '50.00', 'denomination' => '50.00', 'productBrief' => null, 'mainImage' => null,
-            'sortOrder' => 0, 'sourceType' => '2', 'status' => '1', 'stock' => 99999999,
+            'id' => $id, 'goods_name' => $name, 'goods_img' => '', 'goods_type' => 2, 'face_value' => '50.00', 'goods_price' => '49.50',
+            'status' => 1, 'stock_num' => 9999, 'can_buy' => '', 'can_no_buy' => '', 'can_price' => '0.00', 'need_balance' => '0',
         ];
     }
 
-    private function reply(int $code, mixed $data, string $msg = '操作成功'): array
+    /**
+     * @return array<string, mixed>
+     */
+    private function reply(int $code, mixed $data, string $msg = '成功'): array
     {
         return ['code' => $code, 'msg' => $msg, 'data' => $data];
     }
 
-    private function request(): RechargeRequest
+    /**
+     * @param array<string, mixed> $body
+     */
+    private function queryWith(array $body): RechargeResult
     {
-        return new RechargeRequest('A0001', '13800138000', 100, 'cmcc', '广东', '31', self::CONFIG);
+        $this->http->requests = [];
+        $this->respond($body);
+
+        return $this->driver()->query($this->request());
+    }
+
+    /**
+     * @param array<string, string> $config
+     */
+    private function request(array $config = self::CONFIG): RechargeRequest
+    {
+        return new RechargeRequest('A0001', '13800138000', 100, 'cmcc', '广东', '2909', $config, null, '98.80');
     }
 
     private function driver(): KasushouDriver

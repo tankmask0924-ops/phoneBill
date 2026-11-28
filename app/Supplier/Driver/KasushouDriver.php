@@ -13,9 +13,7 @@ declare(strict_types=1);
 namespace App\Supplier\Driver;
 
 use App\Enum\Operator;
-use App\Network\ClientIpResolver;
 use App\Network\HttpClient;
-use App\Network\IpAddress;
 use App\Supplier\CallbackResult;
 use App\Supplier\ProvidesUpstreamProducts;
 use App\Supplier\RechargeRequest;
@@ -29,34 +27,46 @@ use RuntimeException;
 use Throwable;
 
 /**
- * 卡速售外部接口，文档见 docs/卡速售.md（最后是对接方式、结果判定表和待确认事项）。只接话费：下单、余额、商品列表、回调；
- * **上游没有查单接口**。
+ * 卡速售 2.0 API，文档见 docs/卡速售2.0API接口文档.md（最后是对接方式、结果判定表和待确认事项）。只接话费：下单、查单、余额、
+ * 商品列表、订单回调；不接撤单、售后。编码是 kasushou2：kasushou 以前误用在「节点」上（已改名 jiedian），不复用。
  *
- * - apiOrderSn 传提交单号 attempt_no，number 传手机号，productId 传供应商商品编码（上游商品 id），buyNum 固定 1，api 固定 api；
- * - 全部接口 POST JSON：{data: 业务参数, sign, timestamp(13 位毫秒), appId, appKey}；签名只算 data：去掉 null 和空串，
- *   按名升序拼 keyvalue（没有分隔符），前面拼 appKey + timestamp，md5 小写；
- * - 回调不带签名、又没法查单确认：只认后台填的上游回调 IP（callback_ips，可以写 CIDR，来源 IP 按 TRUSTED_PROXIES
- *   取真实地址），别的来源回 fail；IP 对了按 apiOrderSn 找到提交就直接采用；
- * - 下单 code=200 且 data.success=true 算受理；code=200 但 success=false 和其他 code 判失败换下一家；
- *   网络异常、返回无法解析、没有 code、code=200 却没有 data.success 转异常人工处理；
- * - 回调 orderStatus 3 已完成成功、4 已取消失败（订单已经成功的不退款，转异常人工处理），1 已支付 / 5 正在充值和其他处理中；
- * - 定时 / 人工查单不发请求，按处理中只记录，结果等回调；一直没回调的订单超时后人工到上游后台核实处理。
+ * - external_orderno 传提交单号 attempt_no，id 传供应商商品编码（上游商品 ID），quantity 固定 1，
+ *   attach.recharge_account 传手机号，url 传自动生成的回调地址；后台选了「校验进价」时 safe_price 传供应商商品成本价；
+ * - 全部接口 POST JSON，请求头 Sign / Timestamp(13 位毫秒) / UserId；Sign = sha1(Timestamp + 请求体 + apikey)，
+ *   请求体是按参数名升序、不转义斜杠和中文的 JSON（空参数传 {}），签名的就是发出去的那串；
+ * - 下单 code=200 按 data.status 判定（下单一般是处理中）；400 失败换下一家；500 未知错误、网络异常、返回无法解析或没有 code
+ *   转异常人工处理（文档要求下单超时去查单确认）；其他 code 判失败；
+ * - 查单 / 回调 status 3 成功；4 取消交易、5 已退款失败（订单已经成功的不退款，转异常人工处理）；1 / 2 / -1 和其他处理中；
+ *   查单列表里没有这笔只记录（标记查无此单）；
+ * - 回调验签：去掉 sign、card_list、express_list，按名升序 json_encode（只不转义中文），sha1(time + JSON + apikey)，通过回 ok。
  */
 class KasushouDriver implements SupplierDriverInterface, ProvidesUpstreamProducts
 {
-    private const PATH_CREATE_ORDER = '/prod-api/module-api/external/order/createOrder';
+    private const PATH_BUY = '/api/v1/order/buy';
 
-    private const PATH_PRODUCTS = '/prod-api/module-api/external/product/pageList';
+    private const PATH_ORDER_INFO = '/api/v1/order/info';
 
-    private const PATH_BALANCE = '/prod-api/module-api/external/userCategoryBalance/balance';
+    private const PATH_USER_INFO = '/api/v1/user/info';
+
+    private const PATH_GOODS_LIST = '/api/v1/goods/list';
 
     private const CODE_OK = '200';
 
-    private const ORDER_SUCCESS = '3';
+    /** 失败（msg 返回错误信息） */
+    private const CODE_FAILED = '400';
 
-    private const ORDER_CANCELLED = '4';
+    /** 未知错误：不知道建没建单 */
+    private const CODE_UNKNOWN = '500';
 
-    /** 商品列表每页条数、最多翻几页 */
+    private const STATUS_SUCCESS = '3';
+
+    /** 4 取消交易、5 已退款 */
+    private const STATUS_FAILED = ['4', '5'];
+
+    /** 下单模板里充值账号的变量名 */
+    private const ACCOUNT_KEY = 'recharge_account';
+
+    /** 商品列表每页条数（文档最大 100）、最多翻几页 */
     private const PAGE_SIZE = 100;
 
     private const MAX_PAGES = 50;
@@ -64,12 +74,9 @@ class KasushouDriver implements SupplierDriverInterface, ProvidesUpstreamProduct
     #[Inject]
     protected HttpClient $http;
 
-    #[Inject]
-    protected ClientIpResolver $clientIpResolver;
-
     public function code(): string
     {
-        return 'kasushou';
+        return 'kasushou2';
     }
 
     public function name(): string
@@ -80,88 +87,96 @@ class KasushouDriver implements SupplierDriverInterface, ProvidesUpstreamProduct
     public function configSchema(): array
     {
         return [
-            ['key' => 'api_url', 'label' => '接口域名', 'type' => 'text', 'required' => true, 'placeholder' => 'https://上游域名（不含 /prod-api）'],
-            ['key' => 'app_id', 'label' => 'appId', 'type' => 'text', 'required' => true],
-            ['key' => 'app_key', 'label' => 'appKey', 'type' => 'secret', 'required' => true],
-            ['key' => 'user_id', 'label' => '用户 ID（查余额用）', 'type' => 'text', 'required' => false, 'placeholder' => '上游提供的 userId，不填查不了余额'],
-            ['key' => 'category_ids', 'label' => '余额分类 ID', 'type' => 'text', 'required' => false, 'placeholder' => '选填，多个用英文逗号分隔，如 34,35'],
-            ['key' => 'callback_ips', 'label' => '上游回调 IP', 'type' => 'text', 'required' => true, 'placeholder' => '对方服务器 IP，多个用英文逗号分隔，可写网段如 1.2.3.0/24；只接受这些 IP 的回调'],
+            ['key' => 'api_url', 'label' => '平台域名', 'type' => 'text', 'required' => true, 'placeholder' => 'https://平台域名（不含 /api/v1）'],
+            ['key' => 'user_id', 'label' => '接口 APPID（UserId）', 'type' => 'text', 'required' => true],
+            ['key' => 'api_key', 'label' => '接口密钥 apikey', 'type' => 'secret', 'required' => true],
+            ['key' => 'safe_price', 'label' => '下单校验进价', 'type' => 'select', 'required' => false, 'options' => [
+                ['value' => '0', 'label' => '不校验'],
+                ['value' => '1', 'label' => '校验（上游售价高于成本价时拒单）'],
+            ]],
         ];
     }
 
     public function recharge(RechargeRequest $request): RechargeResult
     {
-        [$sent, $response] = $this->call($request->config, self::PATH_CREATE_ORDER, [
-            'productId' => self::number($request->externalCode),
-            'number' => self::number($request->mobile),
-            'buyNum' => 1,
-            'apiOrderSn' => $request->attemptNo,
-            'callbackUrl' => $request->config['notify_url'] ?? '',
-            'api' => 'api',
-        ], 10.0);
-        $body = $this->decode($response['body']);
-        if ($body === null) {
-            return RechargeResult::callFailed('下单没有拿到上游返回，转异常人工处理：' . $this->describe($body, $response), $sent, $response['body']);
+        $body = [
+            'id' => self::number($request->externalCode),
+            'external_orderno' => $request->attemptNo,
+            'quantity' => 1,
+            'attach' => [self::ACCOUNT_KEY => $request->mobile],
+        ];
+        if (($request->config['notify_url'] ?? '') !== '') {
+            $body['url'] = $request->config['notify_url'];
         }
-        if ($body['code'] !== self::CODE_OK) {
-            return RechargeResult::failed('上游拒单：' . $this->describe($body, $response), $request->supplierOrderNo, $sent, $response['body']);
+        if (($request->config['safe_price'] ?? '') === '1' && $request->costPrice !== null && $request->costPrice !== '') {
+            $body['safe_price'] = $request->costPrice;
         }
-        $data = is_array($body['data'] ?? null) ? $body['data'] : [];
-        $success = $data['success'] ?? null;
-        if ($success === false || $success === 'false') {
-            $reason = is_scalar($data['message'] ?? null) ? trim((string) $data['message']) : '';
+        [$sent, $response] = $this->call($request->config, self::PATH_BUY, $body, 10.0);
+        $reply = $this->decode($response['body']);
+        if ($reply === null) {
+            return RechargeResult::callFailed('下单没有拿到上游返回，转异常人工处理：' . $this->describe($reply, $response), $sent, $response['body']);
+        }
+        if ($reply['code'] === self::CODE_UNKNOWN) {
+            return RechargeResult::callFailed('上游返回未知错误，不知道是否已建单，转异常人工处理：' . $this->describe($reply, $response), $sent, $response['body']);
+        }
+        if ($reply['code'] !== self::CODE_OK) {
+            return RechargeResult::failed('上游拒单：' . $this->describe($reply, $response), $request->supplierOrderNo, $sent, $response['body']);
+        }
+        $data = is_array($reply['data'] ?? null) ? $reply['data'] : [];
 
-            return RechargeResult::failed('上游下单失败：' . ($reason === '' ? $this->describe($body, $response) : $reason), $request->supplierOrderNo, $sent, $response['body']);
-        }
-        if ($success !== true && $success !== 'true') {
-            // code=200 却没说成没成功：不知道建没建单，又没法查单，转异常人工处理
-            return RechargeResult::callFailed('下单返回里没有 data.success，不知道是否已建单，转异常人工处理：' . $this->describe($body, $response), $sent, $response['body']);
-        }
-
-        // 受理成功，结果等回调
-        return RechargeResult::processing($this->orderNo($data, 'orderNo') ?? $request->supplierOrderNo, null, $sent, $response['body']);
+        return $this->conclude($data, $this->orderNo($data) ?? $request->supplierOrderNo, $sent, $response['body']);
     }
 
     public function query(RechargeRequest $request): RechargeResult
     {
-        // 上游没有查单接口：不发请求，按处理中只记录
-        return RechargeResult::processing($request->supplierOrderNo, '上游没有查单接口，结果等回调；一直没回调的请到上游后台核实后人工处理');
+        [$sent, $response] = $this->call($request->config, self::PATH_ORDER_INFO, ['external_orderno' => $request->attemptNo]);
+        $reply = $this->decode($response['body']);
+        if ($reply === null || $reply['code'] !== self::CODE_OK || ! is_array($reply['data'] ?? null)) {
+            return RechargeResult::processing($request->supplierOrderNo, '查单未拿到明确结果：' . $this->describe($reply, $response), $sent, $response['body']);
+        }
+        foreach ($reply['data'] as $item) {
+            if (is_array($item) && is_scalar($item['external_orderno'] ?? null) && (string) $item['external_orderno'] === $request->attemptNo) {
+                return $this->conclude($item, $this->orderNo($item) ?? $request->supplierOrderNo, $sent, $response['body']);
+            }
+        }
+
+        // 下单受理了就以下单为准，查不到只记录；异常订单人工查单时按查无此单置失败
+        return RechargeResult::processing($request->supplierOrderNo, '查单：上游查不到这笔订单，只记录', $sent, $response['body'])->asNotFound();
     }
 
     public function parseCallback(ServerRequestInterface $request, array $config): CallbackResult
     {
-        if (! $this->fromAllowedIp($request, $config)) {
-            return new CallbackResult(false, 'fail');
-        }
         $raw = (string) $request->getBody();
         $params = json_decode($raw, true);
         if (! is_array($params)) {
             $params = $request->getParsedBody();
         }
-        $params = (is_array($params) ? $params : []) + $request->getQueryParams();
-        $attemptNo = is_scalar($params['apiOrderSn'] ?? null) ? trim((string) $params['apiOrderSn']) : '';
-        if ($attemptNo === '') {
+        if (! is_array($params)) {
             return new CallbackResult(false, 'fail');
         }
-        $orderNo = $this->orderNo($params, 'orderSn');
+        $given = is_string($params['sign'] ?? null) ? strtolower($params['sign']) : '';
+        $key = $config['api_key'] ?? '';
+        if ($given === '' || $key === '' || ! self::callbackSignMatches($params, $key, $given)) {
+            return new CallbackResult(false, 'fail');
+        }
+        $attemptNo = is_scalar($params['external_orderno'] ?? null) ? trim((string) $params['external_orderno']) : '';
+        $orderNo = $this->orderNo($params);
+        if ($attemptNo === '' && $orderNo === null) {
+            return new CallbackResult(false, 'fail');
+        }
 
-        return new CallbackResult(true, 'success', $attemptNo, $orderNo, $this->conclude($params, $orderNo, $raw === '' ? (string) json_encode($params, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) : $raw));
+        return new CallbackResult(true, 'ok', $attemptNo === '' ? null : $attemptNo, $orderNo, $this->conclude($params, $orderNo, null, $raw));
     }
 
     public function balance(array $config): ?string
     {
-        $userId = trim($config['user_id'] ?? '');
-        if ($userId === '') {
-            throw new RuntimeException('没填用户 ID（userId），查不了余额');
-        }
-        $categoryIds = trim($config['category_ids'] ?? '');
-        [, $response] = $this->call($config, self::PATH_BALANCE, ['userId' => self::number($userId), 'categoryIds' => $categoryIds === '' ? null : $categoryIds]);
-        $body = $this->decode($response['body']);
-        if ($body === null || $body['code'] !== self::CODE_OK || ! is_numeric($body['data'] ?? null)) {
-            throw new RuntimeException('查询余额失败：' . $this->describe($body, $response));
+        [, $response] = $this->call($config, self::PATH_USER_INFO, []);
+        $reply = $this->decode($response['body']);
+        if ($reply === null || $reply['code'] !== self::CODE_OK || ! is_numeric($reply['data']['balance'] ?? null)) {
+            throw new RuntimeException('查询余额失败：' . $this->describe($reply, $response));
         }
 
-        return (string) $body['data'];
+        return (string) $reply['data']['balance'];
     }
 
     public function upstreamProducts(array $config): array
@@ -169,19 +184,20 @@ class KasushouDriver implements SupplierDriverInterface, ProvidesUpstreamProduct
         $products = [];
         $seen = 0;
         for ($page = 1; $page <= self::MAX_PAGES; ++$page) {
-            [, $response] = $this->call($config, self::PATH_PRODUCTS, ['pageNum' => $page, 'pageSize' => self::PAGE_SIZE]);
-            $body = $this->decode($response['body']);
-            if ($body === null || $body['code'] !== self::CODE_OK || ! is_array($body['rows'] ?? null)) {
-                throw new RuntimeException('查询商品失败：' . $this->describe($body, $response));
+            [, $response] = $this->call($config, self::PATH_GOODS_LIST, ['limit' => self::PAGE_SIZE, 'page' => $page]);
+            $reply = $this->decode($response['body']);
+            $list = $reply['data']['list'] ?? null;
+            if ($reply === null || $reply['code'] !== self::CODE_OK || ! is_array($list)) {
+                throw new RuntimeException('查询商品失败：' . $this->describe($reply, $response));
             }
-            foreach ($body['rows'] as $item) {
+            foreach ($list as $item) {
                 if (is_array($item) && is_scalar($item['id'] ?? null) && (string) $item['id'] !== '') {
                     $products[] = $this->toUpstreamProduct($item);
                 }
             }
-            $seen += count($body['rows']);
-            $total = is_numeric($body['total'] ?? null) ? (int) $body['total'] : 0;
-            if ($body['rows'] === [] || $seen >= $total) {
+            $seen += count($list);
+            $total = is_numeric($reply['data']['total'] ?? null) ? (int) $reply['data']['total'] : 0;
+            if ($list === [] || $seen >= $total) {
                 break;
             }
         }
@@ -190,45 +206,52 @@ class KasushouDriver implements SupplierDriverInterface, ProvidesUpstreamProduct
     }
 
     /**
-     * 按文档「接口签名认证方法」计算：只算 data 里的参数，去掉 null 和空串（数字 0 参与），按名升序拼 keyvalue，
-     * 前面拼 appKey + timestamp，md5 小写。
+     * 请求体：按参数名升序（只排第一层，和文档的 PHP 示例一样），不转义斜杠和中文；空参数是 {}。签名和发送都用这一串。
      *
-     * @param array<string, mixed> $data
+     * @param array<string, mixed> $body
      */
-    public static function sign(array $data, string $appKey, int|string $timestamp): string
+    public static function encodeBody(array $body): string
     {
-        $pairs = [];
-        foreach ($data as $key => $value) {
-            if (is_bool($value)) {
-                $value = $value ? 'true' : 'false';
-            }
-            if ($value === null || ! is_scalar($value) || (string) $value === '') {
-                continue;
-            }
-            $pairs[(string) $key] = (string) $value;
+        if ($body === []) {
+            return '{}';
         }
-        ksort($pairs, SORT_STRING);
-        $text = '';
-        foreach ($pairs as $key => $value) {
-            $text .= $key . $value;
-        }
+        ksort($body, SORT_STRING);
 
-        return md5($appKey . $timestamp . $text);
+        return (string) json_encode($body, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
     }
 
     /**
-     * 回调来源是不是后台填的上游回调 IP；没填一律不认。
-     *
-     * @param array<string, string> $config
+     * 文档「签名规范」：sha1(13 位毫秒时间戳 + 请求体 JSON + apikey)。
      */
-    private function fromAllowedIp(ServerRequestInterface $request, array $config): bool
+    public static function sign(string $timestamp, string $body, string $apiKey): string
     {
-        $ip = $this->clientIpResolver->resolve($request);
-        if ($ip === null) {
-            return false;
-        }
-        foreach (preg_split('/[\s,，;；]+/u', $config['callback_ips'] ?? '') ?: [] as $range) {
-            if ($range !== '' && IpAddress::inRange($ip, $range)) {
+        return sha1($timestamp . $body . $apiKey);
+    }
+
+    /**
+     * 回调签名：去掉 sign 和不参与签名的 card_list、express_list，按名升序 json_encode($post, 256)（只不转义中文，斜杠照转义），
+     * sha1(time + JSON + 密钥)。
+     *
+     * @param array<string, mixed> $params
+     */
+    public static function callbackSign(array $params, string $apiKey, int $flags = JSON_UNESCAPED_UNICODE): string
+    {
+        unset($params['sign'], $params['card_list'], $params['express_list']);
+        ksort($params, SORT_STRING);
+        $time = is_scalar($params['time'] ?? null) ? (string) $params['time'] : '';
+
+        return sha1($time . json_encode($params, $flags) . $apiKey);
+    }
+
+    /**
+     * 文档示例的 PHP 是 json_encode($post, 256)；上游实现万一不转义斜杠（回调地址、提示信息里可能有 /），也认。
+     *
+     * @param array<string, mixed> $params
+     */
+    private static function callbackSignMatches(array $params, string $apiKey, string $given): bool
+    {
+        foreach ([JSON_UNESCAPED_UNICODE, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES] as $flags) {
+            if (hash_equals(self::callbackSign($params, $apiKey, $flags), $given)) {
                 return true;
             }
         }
@@ -237,7 +260,7 @@ class KasushouDriver implements SupplierDriverInterface, ProvidesUpstreamProduct
     }
 
     /**
-     * 文档里 productId、number、userId 都是数字类型：全是数字时按整数发，否则原样。签名按字符串算，结果一样。
+     * 商品 ID 是 int：全是数字时按整数发，否则原样。
      */
     private static function number(string $value): int|string
     {
@@ -245,24 +268,26 @@ class KasushouDriver implements SupplierDriverInterface, ProvidesUpstreamProduct
     }
 
     /**
-     * 带上 appId、appKey、毫秒时间戳和签名发 JSON POST；data 里的空值不发。
+     * 签好名发 JSON POST。
      *
      * @param array<string, string> $config
-     * @param array<string, mixed> $data
-     * @return array{0: string, 1: array{status: int, body: string}} 实际发送的参数（不含 sign、appKey）、响应
+     * @param array<string, mixed> $body
+     * @return array{0: string, 1: array{status: int, body: string}} 实际发送的请求体、响应
      * @throws UnclearResultException 连不上、超时等，结果里带着发出的请求报文
      */
-    private function call(array $config, string $path, array $data, float $timeout = 5.0): array
+    private function call(array $config, string $path, array $body, float $timeout = 5.0): array
     {
-        $data = array_filter($data, static fn ($v) => $v !== null && $v !== '');
-        $appKey = $config['app_key'] ?? '';
-        $timestamp = (int) floor(microtime(true) * 1000);
-        $logged = ['data' => $data, 'timestamp' => $timestamp, 'appId' => $config['app_id'] ?? ''];
-        $sent = (string) json_encode($logged, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
-        $payload = ['data' => (object) $data, 'sign' => self::sign($data, $appKey, $timestamp), 'timestamp' => $timestamp, 'appId' => $logged['appId'], 'appKey' => $appKey];
+        $sent = self::encodeBody($body);
+        $timestamp = (string) (int) floor(microtime(true) * 1000);
+        $headers = [
+            'Content-Type' => 'application/json; charset=utf-8',
+            'Sign' => self::sign($timestamp, $sent, $config['api_key'] ?? ''),
+            'Timestamp' => $timestamp,
+            'UserId' => $config['user_id'] ?? '',
+        ];
         $url = rtrim($config['api_url'] ?? '', '/') . $path;
         try {
-            $response = $this->http->postJson($url, $payload, $timeout);
+            $response = $this->http->postRaw($url, $sent, $headers, $timeout);
         } catch (Throwable $e) {
             throw new UnclearResultException(RechargeResult::callFailed(mb_substr('调用异常：' . $e->getMessage(), 0, 255), $sent), $e);
         }
@@ -287,28 +312,32 @@ class KasushouDriver implements SupplierDriverInterface, ProvidesUpstreamProduct
     }
 
     /**
-     * 按回调 orderStatus 判定：3 已完成成功，4 已取消失败，1 已支付、5 正在充值和其他处理中。
+     * 按订单 status 判定：3 成功；4 取消交易、5 已退款失败（已经成功的转异常人工处理）；1 等待处理、2 正在处理、-1 未支付和其他处理中。
      *
-     * @param array<string, mixed> $params
+     * @param array<string, mixed> $order
      */
-    private function conclude(array $params, ?string $orderNo, string $raw): RechargeResult
+    private function conclude(array $order, ?string $orderNo, ?string $sent, string $raw): RechargeResult
     {
-        $status = is_scalar($params['orderStatus'] ?? null) ? trim((string) $params['orderStatus']) : '';
+        $status = is_scalar($order['status'] ?? null) ? trim((string) $order['status']) : '';
+        if ($status === self::STATUS_SUCCESS) {
+            return RechargeResult::success($orderNo, null, $sent, $raw);
+        }
+        if (in_array($status, self::STATUS_FAILED, true)) {
+            $hint = is_scalar($order['recharge_hints'] ?? null) ? trim((string) $order['recharge_hints']) : '';
+            $label = $status === '5' ? '上游已退款' : '上游取消交易';
 
-        return match ($status) {
-            self::ORDER_SUCCESS => RechargeResult::success($orderNo, null, null, $raw),
-            // 充值中的换下一家 / 退款；已经成功的转异常人工处理（OrderProcessService::markAbnormalAfterReversal）
-            self::ORDER_CANCELLED => RechargeResult::failed('上游订单已取消', $orderNo, null, $raw)->asAbnormalIfSucceeded(),
-            default => RechargeResult::processing($orderNo, null, null, $raw),
-        };
+            return RechargeResult::failed($label . ($hint === '' ? '' : "：{$hint}"), $orderNo, $sent, $raw)->asAbnormalIfSucceeded();
+        }
+
+        return RechargeResult::processing($orderNo, null, $sent, $raw);
     }
 
     /**
      * @param array<string, mixed> $data
      */
-    private function orderNo(array $data, string $key): ?string
+    private function orderNo(array $data): ?string
     {
-        return is_scalar($data[$key] ?? null) && trim((string) $data[$key]) !== '' ? trim((string) $data[$key]) : null;
+        return is_scalar($data['ordersn'] ?? null) && trim((string) $data['ordersn']) !== '' ? trim((string) $data['ordersn']) : null;
     }
 
     /**
@@ -316,45 +345,44 @@ class KasushouDriver implements SupplierDriverInterface, ProvidesUpstreamProduct
      */
     private function toUpstreamProduct(array $item): UpstreamProduct
     {
-        $name = is_scalar($item['productName'] ?? null) ? trim((string) $item['productName']) : '';
-        // carrier 的取值文档没写全（只见过 1 = 移动），按商品名里的运营商名认
+        $name = is_scalar($item['goods_name'] ?? null) ? trim((string) $item['goods_name']) : '';
+        // 商品列表没有运营商字段，商品名里带运营商名时才认
         $operators = [];
         foreach (Operator::cases() as $operator) {
             if (str_contains($name, $operator->label())) {
                 $operators[] = $operator->value;
             }
         }
-        $notes = [];
-        foreach (['categoryName', 'productSn'] as $key) {
-            if (is_scalar($item[$key] ?? null) && trim((string) $item[$key]) !== '') {
-                $notes[] = trim((string) $item[$key]);
-            }
-        }
-        $denomination = $item['denomination'] ?? null;
-        $stock = $item['stock'] ?? null;
+        $faceValue = $item['face_value'] ?? null;
+        $stock = $item['stock_num'] ?? null;
         $onSale = (string) ($item['status'] ?? '') === '1' && (! is_numeric($stock) || (int) $stock > 0);
+        $type = (string) ($item['goods_type'] ?? '');
 
         return new UpstreamProduct(
             (string) $item['id'],
             $name,
-            is_numeric($item['price'] ?? null) ? (string) $item['price'] : null,
-            is_numeric($denomination) && floor((float) $denomination) === (float) $denomination ? (int) $denomination : null,
+            is_numeric($item['goods_price'] ?? null) ? (string) $item['goods_price'] : null,
+            is_numeric($faceValue) && floor((float) $faceValue) === (float) $faceValue ? (int) $faceValue : null,
             $operators,
             $onSale,
-            $notes === [] ? null : implode(' / ', $notes),
+            match ($type) {
+                '1' => '卡密商品',
+                '2' => '虚拟商品',
+                default => null,
+            },
         );
     }
 
     /**
-     * @param null|array<string, mixed> $body
+     * @param null|array<string, mixed> $reply
      * @param array{status: int, body: string} $response
      */
-    private function describe(?array $body, array $response): string
+    private function describe(?array $reply, array $response): string
     {
-        if ($body === null) {
+        if ($reply === null) {
             return 'HTTP ' . $response['status'] . ' ' . mb_substr($response['body'], 0, 100);
         }
 
-        return '[' . $body['code'] . '] ' . (is_scalar($body['msg'] ?? null) ? trim((string) $body['msg']) : '');
+        return '[' . $reply['code'] . '] ' . (is_scalar($reply['msg'] ?? null) ? trim((string) $reply['msg']) : '');
     }
 }

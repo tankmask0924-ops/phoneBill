@@ -15,6 +15,7 @@ namespace App\Supplier;
 use App\Supplier\Driver\ChongyidaDriver;
 use App\Supplier\Driver\DayuanrenDriver;
 use App\Supplier\Driver\JideshengDriver;
+use App\Supplier\Driver\JiedianDriver;
 use App\Supplier\Driver\KasushouDriver;
 use App\Supplier\Driver\LinxianDriver;
 use App\Supplier\Driver\LiuhaoDriver;
@@ -27,6 +28,7 @@ use App\Supplier\Driver\TurboDriver;
 use App\Supplier\Driver\XuanjieDriver;
 use App\Supplier\Driver\YbDriver;
 use App\Supplier\Driver\YingyetingDriver;
+use App\Supplier\Driver\ZhijieyiDriver;
 use App\Supplier\Driver\ZhixinDriver;
 use App\Supplier\Driver\ZhongkongDriver;
 use Hyperf\Contract\ConfigInterface;
@@ -62,7 +64,9 @@ class SupplierDriverRegistry
         QylmDriver::class,
         YbDriver::class,
         JideshengDriver::class,
+        JiedianDriver::class,
         KasushouDriver::class,
+        ZhijieyiDriver::class,
     ];
 
     public function __construct(private ContainerInterface $container)

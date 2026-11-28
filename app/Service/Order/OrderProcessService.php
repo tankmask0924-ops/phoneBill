@@ -562,7 +562,7 @@ class OrderProcessService extends AbstractService
     }
 
     /**
-     * 已成功的提交上游又明确失败、且结果要求转人工（RechargeResult::$abnormalIfSucceeded，卡速售的「已取消」）：
+     * 已成功的提交上游又明确失败、且结果要求转人工（RechargeResult::$abnormalIfSucceeded，节点的「已取消」、卡速售的「取消交易 / 已退款」）：
      * 订单从成功转异常并标为人工处理单，利润清掉，排队中的商户通知作废（不给商户推「处理中」）；不退款，
      * 由人工到上游核实后确认成功（手动回调）或失败（退款）。已手动回调过的、订单已不是成功的不处理，照旧只记日志。
      *
