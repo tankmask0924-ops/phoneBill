@@ -39,7 +39,7 @@ use Throwable;
  *   取真实地址），别的来源回 fail；IP 对了按 apiOrderSn 找到提交就直接采用；
  * - 下单 code=200 且 data.success=true 算受理；code=200 但 success=false 和其他 code 判失败换下一家；
  *   网络异常、返回无法解析、没有 code、code=200 却没有 data.success 转异常人工处理；
- * - 回调 orderStatus 3 已完成成功、4 已取消失败，1 已支付 / 5 正在充值和其他处理中；
+ * - 回调 orderStatus 3 已完成成功、4 已取消失败（订单已经成功的不退款，转异常人工处理），1 已支付 / 5 正在充值和其他处理中；
  * - 定时 / 人工查单不发请求，按处理中只记录，结果等回调；一直没回调的订单超时后人工到上游后台核实处理。
  */
 class KasushouDriver implements SupplierDriverInterface, ProvidesUpstreamProducts
@@ -297,7 +297,8 @@ class KasushouDriver implements SupplierDriverInterface, ProvidesUpstreamProduct
 
         return match ($status) {
             self::ORDER_SUCCESS => RechargeResult::success($orderNo, null, null, $raw),
-            self::ORDER_CANCELLED => RechargeResult::failed('上游订单已取消', $orderNo, null, $raw),
+            // 充值中的换下一家 / 退款；已经成功的转异常人工处理（OrderProcessService::markAbnormalAfterReversal）
+            self::ORDER_CANCELLED => RechargeResult::failed('上游订单已取消', $orderNo, null, $raw)->asAbnormalIfSucceeded(),
             default => RechargeResult::processing($orderNo, null, null, $raw),
         };
     }

@@ -240,6 +240,20 @@ class KasushouDriverTest extends HttpTestCase
         $this->assertSame([200, 'success'], $this->supplierCallback($supplier, $params));
         $this->assertSame(Order::STATUS_SUCCESS, Order::find($order->id)->status);
         $this->assertSame([], $this->http->requests);
+
+        // 成功后又回调已取消：不退款，订单转异常人工处理单，利润清掉，排队中的通知作废
+        $balance = (string) Merchant::find($merchant->id)->balance;
+        $round = (int) Order::find($order->id)->notify_round;
+        $this->assertSame([200, 'success'], $this->supplierCallback($supplier, $this->callbackParams($attempt->attempt_no, '4')));
+        $after = Order::find($order->id);
+        $this->assertSame([Order::STATUS_ABNORMAL, true, null, null, $round + 1], [$after->status, $after->manual_only, $after->profit, $after->finished_at, (int) $after->notify_round]);
+        $this->assertSame($balance, (string) Merchant::find($merchant->id)->balance, '不退款');
+        $this->assertSame(OrderAttempt::STATUS_SUCCESS, OrderAttempt::find($attempt->id)->status);
+        $this->assertStringContainsString('成功后又返回失败', (string) OrderAttempt::find($attempt->id)->message);
+
+        // 之后再来的回调只记录（人工处理单），不再改订单
+        $this->assertSame([200, 'success'], $this->supplierCallback($supplier, $this->callbackParams($attempt->attempt_no, '4')));
+        $this->assertSame(Order::STATUS_ABNORMAL, Order::find($order->id)->status);
     }
 
     public function testCallbackOnlyFromConfiguredIps()

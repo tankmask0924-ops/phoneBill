@@ -225,6 +225,9 @@ class OrderProcessService extends AbstractService
             case RechargeStatus::Failed:
                 if (! $this->attemptDao->transition($attempt->id, OrderAttempt::STATUS_PROCESSING, OrderAttempt::STATUS_FAILED, $extra + ['finished_at' => $now])) {
                     if ($this->attemptDao->find($attempt->id)?->status === OrderAttempt::STATUS_SUCCESS) {
+                        if ($result->abnormalIfSucceeded && $this->markAbnormalAfterReversal($attempt, $result)) {
+                            return;
+                        }
                         // 供应商事后撤销了已成功的充值（比如核实未到账退款）：不自动改订单，人工核对后在后台冲正
                         $this->logger()->error('供应商撤销了已成功的充值，请人工核对是否冲正', ['attempt_no' => $attempt->attempt_no, 'order_id' => $attempt->order_id, 'message' => $result->message]);
                     }
@@ -556,6 +559,45 @@ class OrderProcessService extends AbstractService
                 'message' => $result->message,
             ]);
         }
+    }
+
+    /**
+     * 已成功的提交上游又明确失败、且结果要求转人工（RechargeResult::$abnormalIfSucceeded，卡速售的「已取消」）：
+     * 订单从成功转异常并标为人工处理单，利润清掉，排队中的商户通知作废（不给商户推「处理中」）；不退款，
+     * 由人工到上游核实后确认成功（手动回调）或失败（退款）。已手动回调过的、订单已不是成功的不处理，照旧只记日志。
+     *
+     * @return bool 是否由这次调用把订单转成了异常
+     */
+    private function markAbnormalAfterReversal(OrderAttempt $attempt, RechargeResult $result): bool
+    {
+        $order = $this->orderDao->find($attempt->order_id);
+        if ($order === null || $order->status !== Order::STATUS_SUCCESS || $order->manual_notified_at !== null) {
+            return false;
+        }
+        $reason = '上游在充值成功后又返回失败，订单转异常人工处理' . ($result->message ? "：{$result->message}" : '');
+        $changed = Db::transaction(function () use ($order, $attempt, $reason) {
+            if (! $this->orderDao->transition($order->id, [Order::STATUS_SUCCESS], Order::STATUS_ABNORMAL, [
+                'manual_only' => true,
+                'profit' => null,
+                'finished_at' => null,
+                'notify_status' => Order::NOTIFY_NONE,
+                'notify_round' => Db::raw('notify_round + 1'),
+            ])) {
+                return false;
+            }
+            $this->attemptDao->newQuery()->where('id', $attempt->id)->update(['message' => mb_substr($reason, 0, 255)]);
+
+            return true;
+        });
+        if ($changed) {
+            $this->logger()->warning('上游在充值成功后又返回失败，订单从成功转异常，请人工核实', [
+                'order_id' => $order->id,
+                'attempt_no' => $attempt->attempt_no,
+                'message' => $result->message,
+            ]);
+        }
+
+        return $changed;
     }
 
     /**

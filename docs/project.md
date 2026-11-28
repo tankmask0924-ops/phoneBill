@@ -659,6 +659,7 @@ app/Supplier/
 - 签名：请求体 `{data, sign, timestamp(13 位毫秒), appId, appKey}`，只算 `data`：去掉 null 和空串，按名升序拼 `keyvalue`（无分隔符），前面拼 `appKey + timestamp`，md5 小写。原始报文不记 `appKey`。
 - 回调：不带签名，也没法查单确认，改为校验来源 IP——来源 IP（按 `TRUSTED_PROXIES` 取真实地址）不在「上游回调 IP」里、或没填的回 `fail`（HTTP 400，上游会重推，最多 5 次）；IP 对了按 `apiOrderSn` 找到提交就直接按状态处理，回 `success`。
 - 结果判定：下单 `code=200` 且 `data.success=true` 算受理；`success=false` 和其他 code 判失败换下一家；`code=200` 却没有 `data.success`、没拿到返回（网络异常、返回无法解析或没有 `code`）立即转异常并标为人工处理单（见 2.5）。回调 `orderStatus` `3` 已完成成功、`4` 已取消失败、`1` 已支付 / `5` 正在充值和其他处理中。
+- 成功后又回调「已取消」（2026-11-28 定，只对卡速售）：不退款，订单从成功转异常并标为人工处理单（利润清空、`notify_round + 1` 作废排队中的商户通知），人工到上游核实后确认成功或失败；已手动回调过的订单照旧只记 error 日志。其他供应商成功后又报失败仍是只记日志、人工冲正。实现：驱动给结果打 `RechargeResult::asAbnormalIfSucceeded()`，`OrderProcessService::markAbnormalAfterReversal()` 处理。
 - 查单：定时 / 人工查单不发请求，按处理中只记录；一直没回调的订单照常超时，人工到上游后台核实后在后台确认成功 / 失败。
 - 上游商品列表：每页 100 条逐页取完；`carrier` 取值文档没写全，按商品名里的运营商名认；`status=1` 且库存不为 0 才算上架；`categoryName`、`productSn` 作为补充说明。
 
