@@ -467,6 +467,7 @@ app/Supplier/
     ├── JiedianDriver.php         # 节点话费 API（docs/节点.md）
     ├── KasushouDriver.php        # 卡速售 2.0 话费 API（docs/卡速售2.0API接口文档.md）
     ├── ZhijieyiDriver.php        # 智界奕话费 API（docs/智界奕.md）
+    ├── YixinyouDriver.php        # 易信友话费 API（docs/易信友.md）
     └── XxxDriver.php             # 每家供应商一个
 ```
 
@@ -685,6 +686,15 @@ app/Supplier/
 - 字段对应：`mchOrderNo` = 提交单号 `attempt_no`，`productId` = 供应商商品编码（面额编码或面额 ID），`account` = 手机号，`money` = 面值，`num` 不传；上游 `sysOrderNo` 存为供应商订单号；查单按 `mchOrderNo`，`createTime` 传提交时间（北京时间）。
 - 签名：去掉 `sign`、`notifyUrl` 和空值，按名 ASCII 升序拼 `k=v&...`，末尾拼 `&key=秘钥`，md5 小写；回调同一算法验签（`certificate` 不参与），通过回 `success`。
 - 结果判定：下单 `code=1` 受理；`99` 订单已存在、`9999` 系统异常按处理中等查单；其他 code 判失败换下一家；没拿到返回立即转异常并标为人工处理单（见 2.5）。查单 / 回调 `status` `2` 成功、`3` 失败、其他处理中（卡单）；查单 `code=3` 订单不存在：提交（`RechargeRequest::$submittedAt`）不满 2 分钟只记录，满 2 分钟判失败（文档说下单 2 分钟后可安全置失败）——处理中的换下一家，超时的直接失败退款，人工处理单照 2.5 只记录；其他 code 只记录。
+
+### 7.19 易信友（驱动 `yixinyou`）
+
+上游文档 `docs/易信友.md`（由上游给的 `docs/易信友WEBAPI充值接口文档(1).doc` 整理，最后是对接方式、结果判定表和待确认事项）：提交充值、查询充值状态、余额、缴费状态回调，全部 GET。只接话费，不接客户余额查询、QQ 业务、其他缴费，没有商品列表接口。2026-11-30 接入。
+
+- 接口参数：接口网址（不含 `/webInface`）、用户名 `usr`、密钥 `key`。**回调地址不随单传**，要把自动生成的回调地址交给上游配置；服务器出口 IP 要让上游绑定（否则 -12）。
+- 字段对应：`ord` = 提交单号 `attempt_no`，`mob` = 手机号，`amt` = 面值，`tim` = 当前北京时间 `YYYYMMDDHHMMSS`，`yysid` = 供应商商品编码（运营商编号，没指定填 `0`），`hmlx` 固定 `0`，`ref=1` 要 JSON（也认竖线格式）。上游不返回它的订单号，查单和回调按 `ord` 对应。
+- 签名：按字段顺序直接拼接再拼 key，MD5 大写——下单 `usr+ord+mob+amt+tim+key`、查单 `usr+ord+key`、余额 `usr+key`、回调 `ord+state+key`。回调 GET，验签通过回 `ok`（上游不看返回、验签失败也不重发）。
+- 结果判定：下单 `code=0` 受理；`-2` 命令已发送、`11` 流水号重复按处理中等查单；其他 code 判失败换下一家；没拿到返回立即转异常并标为人工处理单（见 2.5）。查单 `1` / 回调 `state=1` 成功，查单 `2` / 回调 `state=2` 失败，其他处理中；查单 `3` 无此订单只记录（标记查无此单）。
 
 ## 8. 权限
 
