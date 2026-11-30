@@ -59,28 +59,66 @@ const unboundOptions = computed(() =>
   options.value.filter((o) => !form.routes.some((r) => r.supplier_product_id === o.id)),
 )
 
+/** 能参与选路的：供应商启用、供应商商品上架 */
+function usable(o: SupplierProduct): boolean {
+  return o.status === 'active' && o.supplier_status === 'active'
+}
+
+/**
+ * 已下架 / 供应商已停用的默认不出现在选择列表里（绑了也不参与选路），勾选「显示已下架」后排在最后、灰色标出。
+ * 已经绑着的照常留在下面的绑定表里。
+ */
+const showUnavailable = ref(false)
+const hiddenCount = computed(() => unboundOptions.value.filter((o) => !usable(o)).length)
+const pickableOptions = computed(() => (showUnavailable.value ? unboundOptions.value : unboundOptions.value.filter(usable)))
+
 // 绑定时三级选择：先选供应商，再选运营商，最后选商品（选中即加入下表）
 const pickSupplier = ref<number | undefined>()
 const pickOperator = ref<OperatorCode | undefined>()
 const pickProduct = ref<number | undefined>()
 const supplierChoices = computed(() => {
-  const seen = new Map<number, { id: number; name: string; disabled: boolean }>()
-  for (const o of unboundOptions.value) {
-    if (!seen.has(o.supplier_id)) {
-      seen.set(o.supplier_id, { id: o.supplier_id, name: o.supplier_name ?? `#${o.supplier_id}`, disabled: o.supplier_status !== 'active' })
+  const seen = new Map<number, { id: number; name: string; disabled: boolean; usableCount: number }>()
+  for (const o of pickableOptions.value) {
+    let s = seen.get(o.supplier_id)
+    if (!s) {
+      s = { id: o.supplier_id, name: o.supplier_name ?? `#${o.supplier_id}`, disabled: o.supplier_status !== 'active', usableCount: 0 }
+      seen.set(o.supplier_id, s)
+    }
+    if (usable(o)) {
+      s.usableCount++
     }
   }
-  return [...seen.values()]
+  // 有能用的商品的供应商排前面
+  return [...seen.values()].sort((a, b) => Number(b.usableCount > 0) - Number(a.usableCount > 0))
 })
 const operatorChoices = computed(() => {
-  const set = new Set(unboundOptions.value.filter((o) => o.supplier_id === pickSupplier.value).flatMap((o) => o.operators))
+  const set = new Set(pickableOptions.value.filter((o) => o.supplier_id === pickSupplier.value).flatMap((o) => o.operators))
   return operatorOrder.filter((op) => set.has(op))
 })
+/** 能用的在前，再按成本价从低到高 */
 const productChoices = computed(() =>
-  unboundOptions.value.filter(
-    (o) => o.supplier_id === pickSupplier.value && pickOperator.value !== undefined && o.operators.includes(pickOperator.value),
-  ),
+  pickableOptions.value
+    .filter((o) => o.supplier_id === pickSupplier.value && pickOperator.value !== undefined && o.operators.includes(pickOperator.value))
+    .sort((a, b) => Number(usable(b)) - Number(usable(a)) || Number(a.cost_price) - Number(b.cost_price)),
 )
+
+function supplierLabel(s: { name: string; disabled: boolean; usableCount: number }): string {
+  if (s.disabled) {
+    return `${s.name}（已停用）`
+  }
+  return s.usableCount === 0 ? `${s.name}（商品都已下架）` : s.name
+}
+
+/** 取消「显示已下架」后，已选的供应商 / 运营商不在列表里了就清掉 */
+function onToggleUnavailable() {
+  if (pickSupplier.value !== undefined && !supplierChoices.value.some((s) => s.id === pickSupplier.value)) {
+    pickSupplier.value = undefined
+    pickOperator.value = undefined
+  } else if (pickOperator.value !== undefined && !operatorChoices.value.includes(pickOperator.value)) {
+    pickOperator.value = undefined
+  }
+  pickProduct.value = undefined
+}
 
 function onPickSupplier() {
   pickOperator.value = operatorChoices.value.length === 1 ? operatorChoices.value[0] : undefined
@@ -105,6 +143,7 @@ const rules = computed<FormRules>(() => ({
 
 async function loadOptions() {
   options.value = []
+  showUnavailable.value = false
   pickSupplier.value = undefined
   pickOperator.value = undefined
   pickProduct.value = undefined
@@ -154,8 +193,11 @@ function sortByCost() {
 /** 第三级商品选项：把选商品要看的信息写清楚 */
 function optionLabel(o: SupplierProduct): string {
   const ops = o.operators.map((op) => labelOf(operatorLabels, op)).join('、')
-  const off = o.supplier_status !== 'active' ? '（供应商已停用）' : o.status !== 'active' ? '（已下架）' : ''
-  return `商品名称：${o.name} — 成本价：${o.cost_price} 元 — 面值：${o.face_value} 元 — 运营商：${ops} — 省份：${provincesLabel(o.provinces)}${off}`
+  return `商品名称：${o.name} — 成本价：${o.cost_price} 元 — 面值：${o.face_value} 元 — 运营商：${ops} — 省份：${provincesLabel(o.provinces)}`
+}
+
+function unusableReason(o: SupplierProduct): string {
+  return o.supplier_status !== 'active' ? '供应商已停用' : o.status !== 'active' ? '已下架' : ''
 }
 
 function openCreate() {
@@ -238,6 +280,69 @@ async function toggleStatus(row: Product) {
   await list.load()
 }
 
+/** 列表勾选的商品，批量上下架、删除用；翻页、查询后清空 */
+const selected = ref<Product[]>([])
+const batching = ref(false)
+
+function onSelectionChange(value: Product[]) {
+  selected.value = value
+}
+
+async function batchStatus(status: 'active' | 'disabled') {
+  const names = selected.value.map((p) => p.name)
+  const action = status === 'disabled' ? '下架' : '上架'
+  try {
+    await ElMessageBox.confirm(
+      `${status === 'disabled' ? '下架后商户不能再买这些商品。' : ''}确定${action}选中的 ${names.length} 个商品吗？`,
+      `批量${action}`,
+      { type: 'warning' },
+    )
+  } catch {
+    return
+  }
+  batching.value = true
+  try {
+    const result = await productApi.batchChangeStatus(selected.value.map((p) => p.id), status)
+    ElMessage.success(result.skipped > 0 ? `已${action} ${result.changed} 个，${result.skipped} 个本来就是${action}状态` : `已${action} ${result.changed} 个`)
+    await list.load()
+  } finally {
+    batching.value = false
+  }
+}
+
+async function batchRemove() {
+  try {
+    await ElMessageBox.confirm(
+      `删除后商户不能再买，绑定和默认售价一起清掉，历史订单仍保留名字。还有商户开通着、有充值中订单的会跳过。确定删除选中的 ${selected.value.length} 个商品吗？`,
+      '批量删除',
+      { type: 'warning' },
+    )
+  } catch {
+    return
+  }
+  batching.value = true
+  try {
+    const result = await productApi.batchRemove(selected.value.map((p) => p.id))
+    if (result.failed.length === 0) {
+      ElMessage.success(`已删除 ${result.deleted} 个`)
+    } else {
+      await ElMessageBox.alert(
+        `<p>已删除 ${result.deleted} 个，${result.failed.length} 个没删：</p>` +
+          result.failed.map((f) => `<p>· ${escapeHtml(f.reason)}</p>`).join(''),
+        '批量删除结果',
+        { dangerouslyUseHTMLString: true, type: 'warning' },
+      ).catch(() => undefined)
+    }
+    await list.load()
+  } finally {
+    batching.value = false
+  }
+}
+
+function escapeHtml(text: string): string {
+  return text.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!)
+}
+
 async function remove(row: Product) {
   try {
     await ElMessageBox.confirm(
@@ -287,7 +392,15 @@ onMounted(async () => {
       <el-button v-if="canManage" type="primary" :icon="Plus" @click="openCreate">新建平台商品</el-button>
     </div>
 
-    <el-table v-loading="loading" :data="rows" border>
+    <div v-if="canManage" class="batch-bar">
+      <span class="muted">已选 {{ selected.length }} 个</span>
+      <el-button size="small" :disabled="selected.length === 0" :loading="batching" @click="batchStatus('active')">批量上架</el-button>
+      <el-button size="small" :disabled="selected.length === 0" :loading="batching" @click="batchStatus('disabled')">批量下架</el-button>
+      <el-button size="small" type="danger" plain :disabled="selected.length === 0" :loading="batching" @click="batchRemove">批量删除</el-button>
+    </div>
+
+    <el-table v-loading="loading" :data="rows" border @selection-change="onSelectionChange">
+      <el-table-column v-if="canManage" type="selection" width="44" />
       <el-table-column prop="id" label="ID" width="70" />
       <el-table-column label="分类" min-width="100">
         <template #default="{ row }">
@@ -411,12 +524,9 @@ onMounted(async () => {
               class="pick-supplier"
               @change="onPickSupplier"
             >
-              <el-option
-                v-for="s in supplierChoices"
-                :key="s.id"
-                :label="s.disabled ? `${s.name}（已停用）` : s.name"
-                :value="s.id"
-              />
+              <el-option v-for="s in supplierChoices" :key="s.id" :label="supplierLabel(s)" :value="s.id">
+                <span :class="{ unusable: s.usableCount === 0 }">{{ supplierLabel(s) }}</span>
+              </el-option>
             </el-select>
             <el-select v-model="pickOperator" :disabled="!pickSupplier" placeholder="② 运营商" class="pick-operator" @change="onPickOperator">
               <el-option v-for="op in operatorChoices" :key="op" :label="labelOf(operatorLabels, op)" :value="op" />
@@ -430,8 +540,16 @@ onMounted(async () => {
               class="pick-product"
               @change="addRoute"
             >
-              <el-option v-for="o in productChoices" :key="o.id" :label="optionLabel(o)" :value="o.id" />
+              <el-option v-for="o in productChoices" :key="o.id" :label="optionLabel(o)" :value="o.id">
+                <span :class="{ unusable: !usable(o) }">{{ optionLabel(o) }}</span>
+                <el-tag v-if="!usable(o)" size="small" type="info" class="unusable-tag">{{ unusableReason(o) }}</el-tag>
+              </el-option>
             </el-select>
+          </div>
+          <div v-if="canManage && hiddenCount > 0" class="pick-hidden">
+            <el-checkbox v-model="showUnavailable" size="small" @change="onToggleUnavailable">
+              显示已下架 / 供应商已停用的商品（{{ hiddenCount }} 个，绑了也不参与选路）
+            </el-checkbox>
           </div>
           <el-table :data="form.routes" border size="small" empty-text="还没有绑定，商户下单会被拒绝">
             <el-table-column label="供应商" min-width="110">
@@ -508,6 +626,17 @@ onMounted(async () => {
   margin-top: 16px;
 }
 
+.batch-bar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-bottom: 8px;
+}
+
+.batch-bar .muted {
+  margin-right: 8px;
+}
+
 .warn {
   color: #e6a23c;
   vertical-align: middle;
@@ -566,6 +695,18 @@ onMounted(async () => {
 .pick-product {
   flex: 1;
   min-width: 0;
+}
+
+.pick-hidden {
+  margin: -4px 0 4px;
+}
+
+.unusable {
+  color: #a8abb2;
+}
+
+.unusable-tag {
+  margin-left: 6px;
 }
 
 .prices {

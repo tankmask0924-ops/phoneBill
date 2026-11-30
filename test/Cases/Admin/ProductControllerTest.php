@@ -197,6 +197,45 @@ class ProductControllerTest extends HttpTestCase
         }
     }
 
+    public function testBatchStatusAndDelete()
+    {
+        $token = $this->loginAs($this->createAdminWithPermissions(['product.view', 'product.manage']));
+        $sp = $this->createSupplierProduct($this->createSupplier(), ['cmcc'], 98762);
+        $a = $this->createProduct([$sp->id => 1], 98762);
+        $b = $this->createProduct([$sp->id => 1], 98762, 'disabled');
+        $opened = $this->createProduct([$sp->id => 1], 98762);
+        $this->openProduct($this->createMerchant(), $opened, ['cmcc' => '98761.00']);
+
+        $off = $this->jsonRequest('POST', '/admin/products/batch-status', $token, ['ids' => [$a->id, $b->id], 'status' => 'disabled']);
+        $this->assertSame(200, $off->getStatusCode(), (string) $off->getBody());
+        $this->assertSame(['changed' => 1, 'skipped' => 1], $this->body($off), '已经下架的跳过');
+        $this->assertSame(['disabled', 'disabled'], [Product::find($a->id)->status, Product::find($b->id)->status]);
+        $on = $this->body($this->jsonRequest('POST', '/admin/products/batch-status', $token, ['ids' => [$a->id, (string) $b->id], 'status' => 'active']));
+        $this->assertSame(['changed' => 2, 'skipped' => 0], $on);
+        $this->assertSame(['active', 'active'], [Product::find($a->id)->status, Product::find($b->id)->status]);
+
+        foreach ([['ids' => []], ['ids' => 'x'], ['ids' => [$a->id], 'status' => 'bad'], ['ids' => range(1, 201)]] as $invalid) {
+            $this->assertSame(422, $this->jsonRequest('POST', '/admin/products/batch-status', $token, $invalid + ['status' => 'active'])->getStatusCode(), json_encode($invalid));
+        }
+        $this->assertSame(422, $this->jsonRequest('POST', '/admin/products/batch-delete', $token, ['ids' => []])->getStatusCode());
+
+        // 商户开通着的删不了，其他照常删
+        $deleted = $this->jsonRequest('POST', '/admin/products/batch-delete', $token, ['ids' => [$a->id, $opened->id, $b->id, 999999999]]);
+        $this->assertSame(200, $deleted->getStatusCode(), (string) $deleted->getBody());
+        $body = $this->body($deleted);
+        $this->assertSame(2, $body['deleted']);
+        $this->assertSame([$opened->id, 999999999], array_column($body['failed'], 'id'));
+        $this->assertStringContainsString('1 个商户', $body['failed'][0]['reason']);
+        $this->assertNull(Product::find($a->id));
+        $this->assertNull(Product::find($b->id));
+        $this->assertNotNull(Product::withTrashed()->find($a->id), '软删除');
+        $this->assertNotNull(Product::find($opened->id));
+        $this->assertSame(0, ProductRoute::whereIn('product_id', [$a->id, $b->id])->count());
+
+        $readOnly = $this->loginAs($this->createAdminWithPermissions(['product.view']));
+        $this->assertSame(403, $this->jsonRequest('POST', '/admin/products/batch-delete', $readOnly, ['ids' => [$opened->id]])->getStatusCode());
+    }
+
     public function testWarningsForEmptyAndDisabledRoutes()
     {
         $token = $this->loginAs($this->createAdminWithPermissions(['product.view']));

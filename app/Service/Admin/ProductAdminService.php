@@ -42,6 +42,8 @@ use Hyperf\HttpMessage\Exception\HttpException;
  * - 必须选商品分类（ProductCategoryAdminService），老商品没有分类的显示为未分类，编辑时补上；
  * - 删除是软删除：还有商户开通着（先在商户里关闭）、或者有没出结果的订单时不能删；删除时连同绑定、默认售价、
  *   商户已关闭的开通记录一起清掉，历史订单和统计照常显示名字，商品编码不再复用。
+ * - 列表勾选后可以批量上架 / 下架、批量删除（一次最多 MAX_BATCH 个）：逐个按单个操作的规则处理、逐个记操作日志，
+ *   删不了的不影响其他的，返回每个删不了的原因。
  */
 class ProductAdminService extends AbstractService
 {
@@ -52,6 +54,8 @@ class ProductAdminService extends AbstractService
     private const MAX_PER_PAGE = 100;
 
     private const DEFAULT_PRIORITY = 10;
+
+    private const MAX_BATCH = 200;
 
     #[Inject]
     protected ProductDailyStatDao $statDao;
@@ -230,18 +234,7 @@ class ProductAdminService extends AbstractService
     {
         $status = $this->status($status);
         $product = $this->findOrFail($id);
-        if ($status !== $product->status) {
-            $this->productDao->update($product->id, ['status' => $status]);
-            $this->operationLogDao->record(
-                $operator->id,
-                self::MODULE,
-                $status === 'active' ? 'enable_product' : 'disable_product',
-                'product',
-                $product->id,
-                ['status' => $product->status],
-                ['status' => $status],
-                $ip
-            );
+        if ($this->applyStatus($operator, $product, $status, $ip)) {
             $this->priceService->flush();
             $product = $this->findOrFail($product->id);
         }
@@ -250,29 +243,70 @@ class ProductAdminService extends AbstractService
     }
 
     /**
+     * 批量上架 / 下架。已经是这个状态的、已删除的跳过。
+     *
+     * @return array{changed: int, skipped: int}
+     */
+    public function batchChangeStatus(AdminUser $operator, mixed $ids, mixed $status, ?string $ip): array
+    {
+        $status = $this->status($status);
+        $ids = $this->batchIds($ids);
+        $changed = 0;
+        foreach ($this->productDao->findMany($ids) as $product) {
+            if ($this->applyStatus($operator, $product, $status, $ip)) {
+                ++$changed;
+            }
+        }
+        if ($changed > 0) {
+            $this->priceService->flush();
+        }
+
+        return ['changed' => $changed, 'skipped' => count($ids) - $changed];
+    }
+
+    /**
      * 软删除。商户开通着（已关闭的不算）或者有没出结果的订单（失败换供应商、手动补单还要用绑定）时不能删。
      */
     public function delete(AdminUser $operator, int $id, ?string $ip): void
     {
-        $product = $this->findOrFail($id);
-        $opened = $this->merchantProductDao->countActiveForProduct($product->id);
-        if ($opened > 0) {
-            throw new HttpException(422, "还有 {$opened} 个商户开通着「{$product->name}」，先在商户的商品与价格里关闭再删除");
-        }
-        if ($this->orderDao->hasUnfinishedForProduct($product->id)) {
-            throw new HttpException(422, "「{$product->name}」还有充值中的订单，等出结果后再删除");
-        }
-        $before = $this->formatMany([$product])[0];
-        Db::transaction(function () use ($operator, $product, $before, $ip) {
-            $this->merchantPriceDao->deleteFor($this->merchantProductDao->idsForProduct($product->id));
-            $this->merchantProductDao->deleteForProduct($product->id);
-            $this->productRouteDao->replaceForProduct($product->id, []);
-            $this->productPriceDao->replaceForProduct($product->id, []);
-            $this->productDao->delete($product->id);
-            $this->operationLogDao->record($operator->id, self::MODULE, 'delete_product', 'product', $product->id, $before, null, $ip);
-        });
+        $this->deleteOne($operator, $this->findOrFail($id), $ip);
         $this->priceService->flush();
         $this->routeService->flushConfig();
+    }
+
+    /**
+     * 批量删除，规则和单个删除一样；删不了的跳过，不影响其他的。
+     *
+     * @return array{deleted: int, failed: list<array{id: int, name: string, reason: string}>}
+     */
+    public function batchDelete(AdminUser $operator, mixed $ids, ?string $ip): array
+    {
+        $ids = $this->batchIds($ids);
+        $products = [];
+        foreach ($this->productDao->findMany($ids) as $product) {
+            $products[$product->id] = $product;
+        }
+        $deleted = 0;
+        $failed = [];
+        foreach ($ids as $id) {
+            $product = $products[$id] ?? null;
+            if ($product === null) {
+                $failed[] = ['id' => $id, 'name' => "#{$id}", 'reason' => '平台商品不存在或已删除'];
+                continue;
+            }
+            try {
+                $this->deleteOne($operator, $product, $ip);
+                ++$deleted;
+            } catch (HttpException $e) {
+                $failed[] = ['id' => $id, 'name' => $product->name, 'reason' => $e->getMessage()];
+            }
+        }
+        if ($deleted > 0) {
+            $this->priceService->flush();
+            $this->routeService->flushConfig();
+        }
+
+        return ['deleted' => $deleted, 'failed' => $failed];
     }
 
     /**
@@ -329,6 +363,79 @@ class ProductAdminService extends AbstractService
         }
 
         return $prefix . str_pad((string) ($max + 1), 3, '0', STR_PAD_LEFT);
+    }
+
+    /**
+     * 改状态并记操作日志，状态没变返回 false。调用方负责清缓存。
+     */
+    private function applyStatus(AdminUser $operator, Product $product, string $status, ?string $ip): bool
+    {
+        if ($status === $product->status) {
+            return false;
+        }
+        $this->productDao->update($product->id, ['status' => $status]);
+        $this->operationLogDao->record(
+            $operator->id,
+            self::MODULE,
+            $status === 'active' ? 'enable_product' : 'disable_product',
+            'product',
+            $product->id,
+            ['status' => $product->status],
+            ['status' => $status],
+            $ip
+        );
+
+        return true;
+    }
+
+    /**
+     * 检查能不能删、在事务里删掉并记操作日志。调用方负责清缓存。
+     */
+    private function deleteOne(AdminUser $operator, Product $product, ?string $ip): void
+    {
+        $opened = $this->merchantProductDao->countActiveForProduct($product->id);
+        if ($opened > 0) {
+            throw new HttpException(422, "还有 {$opened} 个商户开通着「{$product->name}」，先在商户的商品与价格里关闭再删除");
+        }
+        if ($this->orderDao->hasUnfinishedForProduct($product->id)) {
+            throw new HttpException(422, "「{$product->name}」还有充值中的订单，等出结果后再删除");
+        }
+        $before = $this->formatMany([$product])[0];
+        Db::transaction(function () use ($operator, $product, $before, $ip) {
+            $this->merchantPriceDao->deleteFor($this->merchantProductDao->idsForProduct($product->id));
+            $this->merchantProductDao->deleteForProduct($product->id);
+            $this->productRouteDao->replaceForProduct($product->id, []);
+            $this->productPriceDao->replaceForProduct($product->id, []);
+            $this->productDao->delete($product->id);
+            $this->operationLogDao->record($operator->id, self::MODULE, 'delete_product', 'product', $product->id, $before, null, $ip);
+        });
+    }
+
+    /**
+     * 批量操作的商品 id：去重，至少 1 个、最多 MAX_BATCH 个。
+     *
+     * @return list<int>
+     */
+    private function batchIds(mixed $ids): array
+    {
+        if (! is_array($ids)) {
+            throw new HttpException(422, '请选择平台商品');
+        }
+        $result = [];
+        foreach ($ids as $id) {
+            if (! is_int($id) && ! (is_string($id) && ctype_digit($id))) {
+                throw new HttpException(422, 'ids 只能是商品 ID');
+            }
+            $result[(int) $id] = (int) $id;
+        }
+        if ($result === []) {
+            throw new HttpException(422, '请选择平台商品');
+        }
+        if (count($result) > self::MAX_BATCH) {
+            throw new HttpException(422, '一次最多操作 ' . self::MAX_BATCH . ' 个商品');
+        }
+
+        return array_values($result);
     }
 
     private function findOrFail(int $id): Product

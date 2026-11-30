@@ -24,6 +24,21 @@ class ProductDao extends AbstractDao
     }
 
     /**
+     * 不含已删除的，按 id 从小到大（批量上下架、删除用）。
+     *
+     * @param list<int> $ids
+     * @return list<Product>
+     */
+    public function findMany(array $ids): array
+    {
+        if ($ids === []) {
+            return [];
+        }
+
+        return Product::whereIn('id', $ids)->orderBy('id')->get()->all();
+    }
+
+    /**
      * 平台商品用到的面值，从小到大（订单面值筛选的下拉框）。
      *
      * @return list<int>

@@ -22,7 +22,7 @@ use Hyperf\Logger\LoggerFactory;
 /**
  * 清掉订单和商品数据（上线前清测试数据用），由 data:clean-orders-products 命令调用。
  *
- * - 订单：订单、供应商提交记录、通知商户记录、商品每日统计；
+ * - 订单：订单、供应商提交记录、通知商户记录、商品每日统计、商户每日对账单；
  * - 商品：平台商品、绑定、默认售价、商品分类、商户开通的商品和价格、供应商商品及其运营商 / 省份；
  * - 资金：所有商户余额、累计消费归零，所有资金流水（含人工加款、加款申请入账）全删，已入账的加款申请去掉流水关联；
  * - 保留：供应商、商户及其后台账号、管理员和权限、号段、黑名单、通道维护、收款配置、付款账号、加款申请、系统配置、操作日志。
@@ -37,6 +37,7 @@ class DataCleanupService extends AbstractService
         'order_attempts' => '供应商提交记录',
         'orders' => '订单',
         'product_daily_stats' => '商品每日统计',
+        'merchant_daily_statements' => '商户每日对账单',
         'merchant_balance_logs' => '资金流水（全部）',
         'merchant_product_prices' => '商户商品价格',
         'merchant_products' => '商户开通的商品',

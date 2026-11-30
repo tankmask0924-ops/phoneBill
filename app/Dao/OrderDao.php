@@ -126,6 +126,37 @@ class OrderDao extends AbstractDao
     }
 
     /**
+     * [$from, $to) 下单的订单按「商户 + 商品 + 运营商 + 面值」汇总（商户对账单用）：订单数、成功 / 失败数、
+     * 成功订单的扣款合计。商品名取订单上记的（商品后来改名、删除不影响）。
+     *
+     * @return list<array{merchant_id: int, product_id: int, product_name: string, operator: string, face_value: int, order_count: int, success_count: int, failed_count: int, consumed_amount: string}>
+     */
+    public function merchantProductTotals(string $from, string $to): array
+    {
+        return $this->newQuery()
+            ->where('created_at', '>=', $from)
+            ->where('created_at', '<', $to)
+            ->groupBy('merchant_id', 'product_id', 'operator', 'face_value')
+            ->selectRaw("merchant_id, product_id, max(product_name) as product_name, operator, face_value, count(*) as order_count,
+                sum(status = 'success') as success_count, sum(status = 'failed') as failed_count,
+                sum(case when status = 'success' then sale_price else 0 end) as consumed_amount")
+            ->orderBy('merchant_id')->orderBy('face_value')->orderBy('product_id')->orderBy('operator')
+            ->toBase()->get()
+            ->map(static fn ($r) => [
+                'merchant_id' => (int) $r->merchant_id,
+                'product_id' => (int) $r->product_id,
+                'product_name' => (string) $r->product_name,
+                'operator' => (string) $r->operator,
+                'face_value' => (int) $r->face_value,
+                'order_count' => (int) $r->order_count,
+                'success_count' => (int) $r->success_count,
+                'failed_count' => (int) $r->failed_count,
+                'consumed_amount' => bcadd((string) $r->consumed_amount, '0', 2),
+            ])
+            ->all();
+    }
+
+    /**
      * 一个商户在 [$from, $to) 下单的成功订单售价合计，$from 为空表示从头算。
      */
     public function merchantSuccessAmount(int $merchantId, ?string $from, string $to): string

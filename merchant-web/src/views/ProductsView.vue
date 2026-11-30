@@ -34,7 +34,7 @@ const visibleProducts = computed(() => {
   return products.value.filter((p) => String(p.category_id) === activeTab.value)
 })
 
-/** 每个商品按运营商拆成多行，商品编码、名称、面值、分类备注合并单元格 */
+/** 每个商品按运营商拆成多行，商品编码、名称、面值、商品说明（分类备注）合并单元格 */
 const rows = computed(() =>
   visibleProducts.value.flatMap((p) =>
     p.operators.map((op, i) => ({ ...op, product: p, first: i === 0, span: p.operators.length })),
@@ -83,7 +83,7 @@ onMounted(async () => {
       <el-table-column label="面值" width="90" align="right">
         <template #default="{ row }">{{ row.product.face_value }} 元</template>
       </el-table-column>
-      <el-table-column label="分类备注" min-width="160">
+      <el-table-column label="商品说明" min-width="160">
         <template #default="{ row }">
           <span v-if="row.product.category_remark" class="remark">{{ row.product.category_remark }}</span>
           <span v-else class="muted">-</span>

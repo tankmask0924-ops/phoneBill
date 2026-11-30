@@ -87,6 +87,24 @@ class ProductController extends AbstractController
     #[Middleware(AdminAuthMiddleware::class)]
     #[Middleware(AdminPermissionMiddleware::class)]
     #[RequiresPermission('product.manage')]
+    #[PostMapping(path: 'batch-status')]
+    public function batchChangeStatus(): array
+    {
+        return $this->productAdminService->batchChangeStatus($this->admin(), $this->request->input('ids'), $this->request->input('status'), $this->clientIp());
+    }
+
+    #[Middleware(AdminAuthMiddleware::class)]
+    #[Middleware(AdminPermissionMiddleware::class)]
+    #[RequiresPermission('product.manage')]
+    #[PostMapping(path: 'batch-delete')]
+    public function batchDestroy(): array
+    {
+        return $this->productAdminService->batchDelete($this->admin(), $this->request->input('ids'), $this->clientIp());
+    }
+
+    #[Middleware(AdminAuthMiddleware::class)]
+    #[Middleware(AdminPermissionMiddleware::class)]
+    #[RequiresPermission('product.manage')]
     #[DeleteMapping(path: '{id:\d+}')]
     public function destroy(int $id): array
     {

@@ -15,6 +15,7 @@ namespace HyperfTest\Cases\Admin;
 use App\Model\ChannelMaintenance;
 use App\Model\Merchant;
 use App\Model\MerchantBalanceLog;
+use App\Model\MerchantDailyStatement;
 use App\Model\MerchantProduct;
 use App\Model\MerchantProductPrice;
 use App\Model\MerchantUser;
@@ -76,6 +77,7 @@ trait CreatesCatalog
         MerchantProductPrice::whereIn('merchant_product_id', $merchantProductIds)->delete();
         MerchantProduct::destroy($merchantProductIds);
         MerchantBalanceLog::whereIn('merchant_id', $this->merchantIds)->delete();
+        MerchantDailyStatement::whereIn('merchant_id', $this->merchantIds)->delete();
         SecurityLog::where('portal', SecurityLog::PORTAL_MERCHANT)->whereIn('merchant_id', $this->merchantIds)->delete();
         MerchantUser::withTrashed()->whereIn('merchant_id', $this->merchantIds)->forceDelete();
         Merchant::withTrashed()->whereIn('id', $this->merchantIds)->forceDelete();

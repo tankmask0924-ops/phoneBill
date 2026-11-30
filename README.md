@@ -80,6 +80,12 @@ docker exec pb php bin/hyperf.php segment:import docs/t_sys_phone.xlsx --only-ne
 docker exec pb php bin/hyperf.php stats:product-daily 2026-10-05 --days=7   # 2026-09-29 到 2026-10-05，覆盖原结果
 ```
 
+商户对账单每天 3 点 20 分自动生成前一天的；人工处理完异常订单、或补历史对账单时重新生成（整天覆盖）：
+
+```bash
+docker exec pb php bin/hyperf.php stats:merchant-statement 2026-11-29 --days=7
+```
+
 省份统计（按省份、运营商、最终供应商的成功率、成功金额、利润）和省份商品统计（供应商换成平台商品）每小时整点重算当天，0～3 点顺带重算前一天；手动重算（两个一起算）：
 
 ```bash
@@ -144,7 +150,7 @@ npm run build        # 产物在 merchant-web/dist，部署在 /merchant/ 路径
 | GET | `/admin/supplier-products`、`/admin/supplier-products/meta`（省份）、`/admin/supplier-products/supplier-options`、`/admin/supplier-products/upstream-products`、`/admin/supplier-products/{id}/bindings`（绑定了它的平台商品） | `supplier_product.view` |
 | POST/PUT/DELETE | `/admin/supplier-products`、`/{id}`、`/{id}/status`；`DELETE /{id}` 是软删除，没被平台商品绑定、没有充值中的单才能删 | `supplier_product.manage` |
 | GET | `/admin/products`、`/admin/products/supplier-product-options`、`/admin/product-stats`、`/admin/product-categories` | `product.view` |
-| POST/PUT/DELETE | `/admin/products`、`/{id}`、`/{id}/status`；`DELETE /{id}` 是软删除，没有商户开通着、没有充值中的单才能删 | `product.manage` |
+| POST/PUT/DELETE | `/admin/products`、`/{id}`、`/{id}/status`、`/batch-status`（批量上下架）、`/batch-delete`（批量删除，删不了的返回原因）；`DELETE /{id}` 是软删除，没有商户开通着、没有充值中的单才能删 | `product.manage` |
 | POST/PUT/DELETE | `/admin/product-categories`、`/{id}` | `product.manage` |
 | DELETE | `/admin/supplier-products/{id}/bindings`（一键解绑：从所有平台商品里去掉这个供应商商品） | `product.manage` |
 | GET | `/admin/dashboard/todos`（首页待办：待审核的付款账号、加款申请数量）、`/admin/funding/requests`、`/requests/{id}`、`/payer-accounts`、`/merchant-options`、`/online-payments`、`/online-payments/{id}`、`/admin/receiving-accounts`、`/admin/merchants/{id}/receiving-accounts`、`/admin/merchants/{id}/alipay-account` | `funding.view` |
@@ -169,7 +175,7 @@ npm run build        # 产物在 merchant-web/dist，部署在 /merchant/ 路径
 | POST/DELETE | `/admin/merchants/{id}/users`、`/{id}/users/{userId}/status`、`/{id}/users/{userId}/password`、`/{id}/users/{userId}/unbind-mobile`；`DELETE /admin/merchants/{id}/users/{userId}`（软删除） | `merchant.manage` |
 | POST | `/merchant/auth/login`、`/merchant/auth/login/sms-code`、`/merchant/auth/login/verify`（开启了登录短信验证时第二步验证短信） | 公开（商户后台） |
 | GET/PUT/POST | `/merchant/auth/me`、`/merchant/auth/password`、`/merchant/auth/mobile/code`、`PUT /merchant/auth/mobile`（绑定 / 修改手机，要登录密码 + 验证码）、`PUT /merchant/auth/sms-login`（开关登录短信验证，要登录密码）、`PUT /merchant/account/balance-alert`（余额提醒阈值） | 商户登录 |
-| GET | `/merchant/dashboard`、`/orders`、`/order-filter-options`、`/orders/{id}`、`/balance-logs`、`/products`（可下单商品和近 7 天统计）、`/account` | 商户登录，只能看自己的数据 |
+| GET | `/merchant/dashboard`、`/orders`、`/order-filter-options`、`/orders/{id}`、`/balance-logs`、`/products`（可下单商品和近 7 天统计）、`/account`、`/statements`、`/statements/{日期}`（对账单和加款 / 下单明细） | 商户登录，只能看自己的数据 |
 | PUT/POST | `/merchant/account/ip-whitelist`、`/merchant/account/reset-secret`（平台启用短信时还要验证码，`POST /merchant/account/reset-secret/code` 发到绑定手机） | 商户登录，要再输一次登录密码 |
 | — | 平台启用短信后，没绑定手机的商户账号只能调 `/merchant/auth/me`、`/password`、`/mobile/code`、`/mobile`，其他商户后台接口 403，必须先绑定手机 | — |
 | GET/POST | `/merchant/exports`（导出订单记录 / 资金流水，异步生成 CSV，保留 7 天）、`/merchant/exports/{id}/download` | 商户登录，只能看、下载自己的 |
@@ -192,7 +198,7 @@ docker exec -it pb php bin/hyperf.php data:clean-orders-products --dry-run   # �
 docker exec -it pb php bin/hyperf.php data:clean-orders-products             # 要输入数据库名确认；--force 跳过确认
 ```
 
-- **删除**：订单、供应商提交记录、通知商户记录、商品每日统计；平台商品、绑定、默认售价、商品分类、商户开通的商品和价格、供应商商品（含运营商、省份）；**所有资金流水**，并把**所有商户余额归零**。已入账的加款申请保留，只去掉和流水的关联。
+- **删除**：订单、供应商提交记录、通知商户记录、商品每日统计、商户每日对账单；平台商品、绑定、默认售价、商品分类、商户开通的商品和价格、供应商商品（含运营商、省份）；**所有资金流水**，并把**所有商户余额归零**。已入账的加款申请保留，只去掉和流水的关联。
 - **保留**：供应商、商户和后台账号、管理员和权限、号段、黑名单、通道维护、收款配置、付款账号、加款申请、系统配置、操作日志。
 - 不可恢复：先备份数据库，并在没有下单流量时执行（最好先停掉商户的下单）。全部在一个事务里删，出错整体回滚；删完自动清掉选路和商户价格缓存。逻辑见 `App\Service\Maintenance\DataCleanupService`。
 

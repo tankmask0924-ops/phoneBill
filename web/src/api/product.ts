@@ -249,6 +249,12 @@ export const productApi = {
   changeStatus: (id: number, status: string) => http.post<Product>(`/admin/products/${id}/status`, { status }),
   /** 软删除：还有商户开通着、或有充值中的订单时后端拒绝 */
   remove: (id: number) => http.delete<{ success: boolean }>(`/admin/products/${id}`),
+  /** 批量上架 / 下架，已经是这个状态的跳过 */
+  batchChangeStatus: (ids: number[], status: string) =>
+    http.post<{ changed: number; skipped: number }>('/admin/products/batch-status', { ids, status }),
+  /** 批量软删除，删不了的（商户开通着、有充值中的订单）逐个返回原因，不影响其他的 */
+  batchRemove: (ids: number[]) =>
+    http.post<{ deleted: number; failed: { id: number; name: string; reason: string }[] }>('/admin/products/batch-delete', { ids }),
 }
 
 /** 商品统计：App\Controller\Admin\ProductStatsController，每天凌晨汇总前一天 */

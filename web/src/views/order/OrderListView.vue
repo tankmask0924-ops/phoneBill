@@ -568,7 +568,7 @@ onMounted(async () => {
           <el-button v-if="row.batch_no" link type="primary" class="batch-no" @click="filterBatch(row.batch_no)">{{ row.batch_no }}</el-button>
         </template>
       </el-table-column>
-      <el-table-column label="号码" width="210">
+      <el-table-column label="号码" width="290" class-name="nowrap-cell">
         <template #default="{ row }">
           {{ row.mobile }}
           <span class="muted">{{ labelOf(operatorLabels, row.operator) }} {{ row.province }} {{ row.city ?? '' }}</span>
@@ -805,6 +805,11 @@ onMounted(async () => {
 </template>
 
 <style scoped>
+/* 号码列：号码后面的运营商、省、市不换行（市名长的地区以前会折成两行） */
+:deep(.nowrap-cell .cell) {
+  white-space: nowrap;
+}
+
 .pagination {
   justify-content: flex-end;
   margin-top: 16px;

@@ -107,7 +107,7 @@ export interface CatalogProduct {
   /** 老商品可能没有分类 */
   category_id: number | null
   category_name: string | null
-  /** 分类备注，没有时为 null */
+  /** 分类备注，页面上叫「商品说明」，没有时为 null */
   category_remark: string | null
   operators: {
     operator: string
@@ -293,6 +293,43 @@ export const batchOrderApi = {
   /** 同步逐个下单，号码多时要十几秒以上，超时放宽到 2 分钟；同一个 batchNo 重复提交不会重复下单 */
   submit: (productCode: string, mobiles: string[], batchNo: string) =>
     http.post<BatchResult>('/merchant/batch-orders', { product_code: productCode, mobiles, batch_no: batchNo }, 120000),
+}
+
+/** 对账单：App\Controller\Merchant\StatementController，每天凌晨生成前一天的 */
+export interface Statement {
+  stat_date: string
+  /** 消耗金额：成功订单扣款合计 */
+  consumed_amount: string
+  /** 加款金额：当日加款合计 */
+  recharge_amount: string
+  recharge_count: number
+  order_count: number
+  success_count: number
+  failed_count: number
+  /** 生成对账单时还没出结果的 */
+  unfinished_count: number
+  generated_at: string
+}
+
+export interface StatementDetail extends Statement {
+  /** 下单数量明细，按商品 + 运营商 + 面值 */
+  product_details: {
+    product_id: number
+    product_name: string
+    operator: string
+    face_value: number
+    order_count: number
+    success_count: number
+    failed_count: number
+    consumed_amount: string
+  }[]
+  /** 当日加款明细 */
+  recharges: { id: number; amount: string; balance_after: string; remark: string | null; created_at: string }[]
+}
+
+export const statementApi = {
+  list: (params: Query) => http.get<Paged<Statement>>('/merchant/statements', params),
+  detail: (date: string) => http.get<StatementDetail>(`/merchant/statements/${date}`),
 }
 
 export const portalApi = {
