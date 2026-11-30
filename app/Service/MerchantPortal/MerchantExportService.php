@@ -19,6 +19,7 @@ use App\Model\Merchant;
 use App\Model\MerchantBalanceLog;
 use App\Model\MerchantExport;
 use App\Model\MerchantUser;
+use App\Model\Order;
 use App\Service\AbstractService;
 use Hyperf\Database\Model\Collection;
 use Hyperf\Di\Annotation\Inject;
@@ -53,7 +54,7 @@ class MerchantExportService extends AbstractService
 
     /** 各类型允许带的筛选条件，跟列表接口一样 */
     private const FILTER_KEYS = [
-        MerchantExport::TYPE_ORDERS => ['keyword', 'mobile', 'status', 'operator', 'province', 'face_value', 'category_id', 'created_from', 'created_to'],
+        MerchantExport::TYPE_ORDERS => ['keyword', 'batch_no', 'source', 'mobile', 'status', 'operator', 'province', 'face_value', 'category_id', 'created_from', 'created_to'],
         MerchantExport::TYPE_BALANCE_LOGS => ['type', 'order_no', 'created_from', 'created_to'],
     ];
 
@@ -260,7 +261,7 @@ class MerchantExportService extends AbstractService
             fwrite($out, "\xEF\xBB\xBF");
             $rows = 0;
             if ($export->type === MerchantExport::TYPE_ORDERS) {
-                $this->putRow($out, ['平台订单号', '商户订单号', '商品', '手机号', '运营商', '省份', '面值', '扣款金额', '状态', '失败原因', '下单时间', '完成时间', '耗时（秒）']);
+                $this->putRow($out, ['平台订单号', '商户订单号', '来源', '批次号', '商品', '手机号', '运营商', '省份', '面值', '扣款金额', '状态', '失败原因', '下单时间', '完成时间', '耗时（秒）']);
                 $builder->chunkByIdDesc(self::CHUNK, function (Collection $orders) use ($out, &$rows) {
                     $presented = $this->portalService->presentOrders($orders->all());
                     foreach ($presented as $o) {
@@ -294,7 +295,7 @@ class MerchantExportService extends AbstractService
     private function orderRow(array $o): array
     {
         return [
-            self::text($o['order_no']), self::text($o['merchant_order_no']), $o['product_name'], self::text($o['mobile']),
+            self::text($o['order_no']), self::text($o['merchant_order_no']), Order::sourceLabel($o['source']), self::text($o['batch_no']), $o['product_name'], self::text($o['mobile']),
             Operator::tryFrom($o['operator'])?->label() ?? $o['operator'], $o['province'], $o['face_value'], $o['amount'],
             self::ORDER_STATUS_LABELS[$o['status']] ?? $o['status'], $o['fail_reason'] ?? '',
             $o['created_at'] ?? '', $o['finished_at'] ?? '', $o['duration'] ?? '',

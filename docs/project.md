@@ -324,7 +324,8 @@ flowchart LR
 
 ### 4.7 订单中心
 
-- **订单列表**：按商户、平台/商户订单号、手机号、商品、运营商、省份、状态、供应商、时间筛选；支持导出。手机号可以一次粘贴多个（换行、空格、中英文逗号 / 分号 / 顿号分隔，最多 200 个，商户后台同样支持），按手机号查时不限日期。
+- **订单列表**：按商户、平台/商户订单号、批次号、来源、手机号、商品、运营商、省份、状态、供应商、时间筛选；支持导出。
+- **下单来源和批次号**（2026-11-30 加，`orders.source` / `orders.batch_no`）：开放接口下的单来源是「接口」（`api`），商户后台批量下单的是「批量下单」（`batch`）并记批次号（`OrderService::create()` 的 `$batchNo` 参数，只有 `MerchantBatchOrderService` 传，开放接口请求里带了也不认）。管理端、商户后台的订单列表都显示来源，批量的单带批次号，点批次号只看这一批；可按批次号（精确匹配，不限日期）和来源筛选，导出带「来源」「批次号」两列。开放接口查单和回调通知的返回不变（不含这两个字段）。加字段之前的批量订单由迁移按商户订单号「批次号-序号」的格式（`B` + 14 位时间 + 8 位十六进制 + `-` + 3 位序号）补上。手机号可以一次粘贴多个（换行、空格、中英文逗号 / 分号 / 顿号分隔，最多 200 个，商户后台同样支持），按手机号查时不限日期。
 - **列表汇总**：表格上方显示当前筛选条件下**全部订单**（不只当前页）的订单数（成功 / 失败 / 处理中）、成功率（成功 /（成功 + 失败））、成本合计、利润合计、平均耗时；成本、利润、平均耗时只算成功的订单。和列表在同一个接口里返回（`summary`），一条聚合查询算出。异常订单页不显示。
 - **成本和利润**：订单成功时（自动成功、人工置成功）把那次提交的成本写入 `cost_price`，并写 `profit = 扣款 - 成本`；失败（含冲正）把 `profit` 清空、成本保留便于对账。上线迁移时回填已有成功订单的利润。列表、详情、CSV 导出都显示成本和利润，亏损标红。
 - **订单详情**：基本信息、扣款与成本、每一次供应商尝试的请求和响应、通知商户的记录。
@@ -344,7 +345,7 @@ flowchart LR
 | 页面 | 内容 |
 |---|---|
 | 首页 | 当前余额（有授信时显示授信额度和可用额度）；今日订单数、成功数、成功金额 |
-| 订单记录 | 平台订单号、商户订单号、手机号、商品、运营商、扣款金额、状态、下单/完成时间、耗时（下单到出结果，没出结果显示「-」，详情和导出也有）；可按订单号、手机号（可批量）、状态、运营商、地区、时间筛选，看详情 |
+| 订单记录 | 平台订单号、商户订单号、来源（接口 / 批量下单，批量的带批次号）、手机号、商品、运营商、扣款金额、状态、下单/完成时间、耗时（下单到出结果，没出结果显示「-」，详情和导出也有）；可按订单号、批次号（不限日期）、来源、手机号（可批量）、状态、运营商、地区、时间筛选，看详情；勾选后可复制平台订单号 / 商户订单号 / 手机号 |
 | 批量下单 | 选一个商品、粘贴手机号（最多 500 个，2026-11-30 从 200 调大），先预览每个号码的运营商、地区、价格或不能下单的原因和合计金额，确认后逐个下单，逐条显示结果（规则见下） |
 | 资金流水 | 类型（加款 / 下单扣款 / 失败退款 / 人工调整）、金额、变动后余额、关联订单号、手机号、时间；可按平台订单号或商户订单号筛选（不限日期） |
 | 可下单商品 | 开通的商品编码、名称、面值、所属分类的备注（后台「商品分类」里填的，直接给商户看），按运营商列出价格、折扣（售价 / 面值 × 100，显示成 `99.50%`）和**平台整体近 7 天**（昨天往前 7 天，按每天凌晨汇总的统计表）的成功率、平均耗时、订单数；没有订单显示「暂无数据」 |
@@ -359,7 +360,7 @@ flowchart LR
     - 没绑定手机的账号登录后先进「绑定手机」页（新手机号的验证码 + 登录密码），绑定前其他页面都进不去；后端 `MerchantAuthMiddleware` 同样拦截，除了查自己、发绑定验证码、绑定手机、改密码（`ALLOWED_WITHOUT_MOBILE`），其他商户后台接口一律 403「请先绑定手机号」，已登录的会话和直接调接口的脚本也一样。平台在商户账号里解绑手机后，下次请求就要重新绑定。
     - 重置 AppSecret 除了登录密码，还要输发到**当前账号绑定手机**的短信验证码（`POST /merchant/account/reset-secret/code` 发码，场景 `reset_secret`，和登录 / 绑定的验证码互不通用）；规则同 `SmsCodeService`（5 分钟有效、60 秒一次、错 5 次作废、用过作废）。
     - 平台没启用短信时没法绑定，不强制，重置密钥照旧只要登录密码。
-- **批量下单**（`MerchantBatchOrderService`）：每个号码走开放接口同一套下单逻辑（`OrderService`：校验、扣款、同号码同面值防重、选路提交），单独扣款，某个号码失败（余额不足、重复充值等）不影响其他号码；结果通知照常推到商户的通知地址。
+- **批量下单**（`MerchantBatchOrderService`）：每个号码走开放接口同一套下单逻辑（`OrderService`：校验、扣款、同号码同面值防重、选路提交），单独扣款，某个号码失败（余额不足、重复充值等）不影响其他号码；结果通知照常推到商户的通知地址。订单来源记「批量下单」并记批次号，订单记录里按批次号能查出这一批（见上面订单管理的「下单来源和批次号」）。
     - 点预览时页面先把重复的号码去掉（保留第一次出现的，提示去掉了几个）。预览调 `OrderService::check()` 检查号码、商品、黑名单、号段、价格、通道，再一次查出防重窗口内有同面值进行中订单的号码（`OrderService::duplicateMobiles()`）一起标出来；不检查余额，不扣款。只提交预览里能下单的号码。
     - 商户订单号 = `批次号-序号`（如 `B20261013112557xxxxxxxx-001`），批次号由前端每次预览生成一次：同一批重复提交（超时后再点）返回之前建好的订单，不重复扣款；批次号被拿去提交别的号码时，那一条报错，不会把旧单当成结果。
     - 同步逐个下单，一批最多 200 个，前端提交超时放宽到 2 分钟。商户停用后还能登录看数据，但不能下单。操作记到 `merchant` 日志渠道。
@@ -432,7 +433,7 @@ erDiagram
 | `merchant_online_payments` | 支付宝转账加款 | `order_no`（唯一）、`merchant_id`、`alipay_account_id`、`amount`（商户填的）、`pay_amount`（入账金额）、收款账号快照、`status`（`pending` 未到账 / `paid` / `expired`（只有改版前的单）/ `cancelled`）、`checked_at`、`check_message`（最近一次查询的时间和结果）、`confirm_type`（`auto` / `manual`）、`account_log_id`（唯一）、`alipay_order_no`（商户填的，唯一）、`payer_account`、`trans_memo`、`trans_at`、`remark`、`confirmed_by`、`balance_log_id` |
 | `system_settings` | 系统设置 | `key`（唯一）、`value`（JSON，整段加密） |
 | **订单** | | |
-| `orders` | 订单 | `order_no`（唯一）、`merchant_id`、`merchant_order_no`、`product_id`、`product_name`、`mobile`、`operator`、`province`、`city`（号码归属的市，统一写法）、`face_value`、`sale_price`、`cost_price`、`profit`（利润）、`supplier_id`、`supplier_product_id`、`status`、`fail_reason`、`notify_url`、`notify_status`、`manual_only`（人工处理单）、`manual_notified_at`（最近一次手动回调）、`notify_round`（通知轮次）、`finished_at`；唯一 `(merchant_id, merchant_order_no)` |
+| `orders` | 订单 | `order_no`（唯一）、`merchant_id`、`merchant_order_no`、`source`（下单来源 api / batch）、`batch_no`（批量下单的批次号，有索引）、`product_id`、`product_name`、`mobile`、`operator`、`province`、`city`（号码归属的市，统一写法）、`face_value`、`sale_price`、`cost_price`、`profit`（利润）、`supplier_id`、`supplier_product_id`、`status`、`fail_reason`、`notify_url`、`notify_status`、`manual_only`（人工处理单）、`manual_notified_at`（最近一次手动回调）、`notify_round`（通知轮次）、`finished_at`；唯一 `(merchant_id, merchant_order_no)` |
 | `order_attempts` | 每次提交给供应商的记录 | `order_id`、`supplier_id`、`supplier_product_id`、`supplier_order_no`、`cost_price`、`status`、`request`、`response`、`submitted_at`、`last_queried_at`、`query_status` / `query_message` / `query_request` / `query_response`（最后一次查单）、`finished_at` |
 | `order_notify_logs` | 通知商户的记录 | `order_id`、`attempt_no`、`http_status`、`response`、`next_retry_at` |
 

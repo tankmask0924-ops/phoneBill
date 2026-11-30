@@ -21,6 +21,8 @@ use Carbon\Carbon;
  * @property string $order_no
  * @property int $merchant_id
  * @property string $merchant_order_no
+ * @property string $source 下单来源：api 开放接口 / batch 商户后台批量下单
+ * @property null|string $batch_no 批量下单的批次号，其他来源为空
  * @property int $product_id
  * @property string $product_code
  * @property string $product_name
@@ -65,6 +67,14 @@ class Order extends Model
     /** 失败，余额已退回 */
     public const STATUS_FAILED = 'failed';
 
+    /** 下单来源：开放接口 */
+    public const SOURCE_API = 'api';
+
+    /** 下单来源：商户后台批量下单（带批次号） */
+    public const SOURCE_BATCH = 'batch';
+
+    public const SOURCES = [self::SOURCE_API, self::SOURCE_BATCH];
+
     public const NOTIFY_NONE = 'none';
 
     public const NOTIFY_PENDING = 'pending';
@@ -81,6 +91,8 @@ class Order extends Model
         'order_no',
         'merchant_id',
         'merchant_order_no',
+        'source',
+        'batch_no',
         'product_id',
         'product_code',
         'product_name',
@@ -116,6 +128,18 @@ class Order extends Model
         'finished_at',
         'manual_notified_at',
     ];
+
+    /**
+     * 下单来源的中文名（导出用）。
+     */
+    public static function sourceLabel(?string $source): string
+    {
+        return match ($source) {
+            self::SOURCE_API => '接口',
+            self::SOURCE_BATCH => '批量下单',
+            default => (string) $source,
+        };
+    }
 
     public function isFinal(): bool
     {

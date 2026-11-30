@@ -163,10 +163,10 @@ class OrderAdminService extends AbstractService
         $rows = $this->formatMany($builder->orderByDesc('id')->get()->all());
 
         $statusLabels = ['pending' => '充值中', 'processing' => '充值中', 'abnormal' => '异常', 'timeout' => '超时', 'success' => '成功', 'failed' => '失败'];
-        $lines = [['平台订单号', '商户订单号', '商户', '商品', '手机号', '运营商', '省份', '市', '面值', '扣款金额', '成本', '利润', '供应商', '状态', '失败原因', '下单时间', '完成时间', '耗时（秒）']];
+        $lines = [['平台订单号', '商户订单号', '来源', '批次号', '商户', '商品', '手机号', '运营商', '省份', '市', '面值', '扣款金额', '成本', '利润', '供应商', '状态', '失败原因', '下单时间', '完成时间', '耗时（秒）']];
         foreach ($rows as $r) {
             $lines[] = [
-                $r['order_no'] . "\t", $r['merchant_order_no'] . "\t", $r['merchant_name'], $r['product_name'], $r['mobile'] . "\t",
+                $r['order_no'] . "\t", $r['merchant_order_no'] . "\t", Order::sourceLabel($r['source']), $r['batch_no'] === null ? '' : $r['batch_no'] . "\t", $r['merchant_name'], $r['product_name'], $r['mobile'] . "\t",
                 Operator::tryFrom($r['operator'])?->label() ?? $r['operator'], $r['province'], $r['city'] ?? '', $r['face_value'], $r['sale_price'],
                 $r['cost_price'] ?? '', $r['profit'] ?? '', $r['supplier_name'] ?? '', ($statusLabels[$r['status']] ?? $r['status']) . ($r['abnormal'] && $r['status'] !== Order::STATUS_ABNORMAL ? '（异常）' : ''), $r['fail_reason'] ?? '',
                 $r['created_at'], $r['finished_at'] ?? '', $r['duration'] ?? '',
@@ -554,7 +554,7 @@ class OrderAdminService extends AbstractService
     /**
      * 没传日期、也不是按单号 / 手机号 / 未完成状态查时，默认最近 7 天（见 FiltersByDateRange）。
      *
-     * @param array<string, mixed> $query merchant_id / supplier_id / product_id / face_value / status / operator / province / keyword（平台 / 商户订单号或提交单号）/ mobile（可多个，见 FiltersByMobiles）/ created_from / created_to
+     * @param array<string, mixed> $query merchant_id / supplier_id / product_id / face_value / status / operator / province / keyword（平台 / 商户订单号或提交单号）/ batch_no（批次号，精确匹配）/ source（api / batch）/ mobile（可多个，见 FiltersByMobiles）/ created_from / created_to
      */
     private function filtered(array $query): Builder
     {
@@ -580,10 +580,17 @@ class OrderAdminService extends AbstractService
             $builder->where(fn ($q) => $q->where('order_no', $keyword)->orWhere('merchant_order_no', $keyword)
                 ->when($attemptOrderId !== null, fn ($q) => $q->orWhere('id', $attemptOrderId)));
         }
+        $batchNo = trim(is_string($query['batch_no'] ?? null) ? $query['batch_no'] : '');
+        if ($batchNo !== '') {
+            $builder->where('batch_no', $batchNo);
+        }
+        if (in_array($query['source'] ?? null, Order::SOURCES, true)) {
+            $builder->where('source', $query['source']);
+        }
         $byMobile = $this->applyMobileFilter($builder, $query['mobile'] ?? null);
         // 未完成的订单（尤其是异常订单）不管多久都要能看到，数量也少，不加默认时间范围
         $unfinished = in_array($query['status'] ?? null, [Order::STATUS_PENDING, Order::STATUS_PROCESSING, Order::STATUS_ABNORMAL, Order::STATUS_TIMEOUT], true);
-        $this->applyDateRange($builder, $query, $keyword !== '' || $byMobile || $unfinished);
+        $this->applyDateRange($builder, $query, $keyword !== '' || $batchNo !== '' || $byMobile || $unfinished);
 
         return $builder;
     }
@@ -605,6 +612,9 @@ class OrderAdminService extends AbstractService
             'merchant_id' => $o->merchant_id,
             'merchant_name' => $merchants[$o->merchant_id] ?? null,
             'merchant_order_no' => $o->merchant_order_no,
+            // 下单来源（api 开放接口 / batch 商户后台批量下单）和批次号
+            'source' => $o->source,
+            'batch_no' => $o->batch_no,
             'product_id' => $o->product_id,
             'product_code' => $o->product_code,
             'product_name' => $o->product_name,

@@ -20,6 +20,7 @@ use App\Model\SecurityLog;
 use App\Model\SystemSetting;
 use App\Service\MerchantPortal\MerchantBatchOrderService;
 use App\Service\Order\OrderDispatcher;
+use App\Service\Order\OrderService;
 use App\Service\Setting\OrderSettingService;
 use Hyperf\Context\ApplicationContext;
 use Hyperf\Contract\ApplicationInterface;
@@ -151,6 +152,40 @@ class MerchantBatchOrderTest extends HttpTestCase
         $reused = $this->body($this->jsonRequest('POST', '/merchant/batch-orders', $token, ['mobiles' => [$second]] + $batch));
         $this->assertFalse($reused['items'][0]['ok']);
         $this->assertStringContainsString('批次号已用过', $reused['items'][0]['error']);
+    }
+
+    public function testOrdersRecordSourceAndBatchNoAndCanBeQueriedByBatch()
+    {
+        [$merchant, $product, $first] = $this->scenario('500.00');
+        $second = substr($first, 0, 7) . '5678';
+        $token = $this->login($merchant);
+        $batchNo = 'B' . bin2hex(random_bytes(8));
+        $result = $this->body($this->jsonRequest('POST', '/merchant/batch-orders', $token, ['product_code' => $product->code, 'mobiles' => [$first, $second], 'batch_no' => $batchNo]));
+        $this->assertSame(2, $result['success_count']);
+        // 开放接口下的单：来源 api、没有批次号，请求里带了 source / batch_no 也不认
+        $api = make(OrderService::class)->create($merchant, ['product_code' => $product->code, 'mobile' => substr($first, 0, 7) . '9999', 'merchant_order_no' => $this->uniq('M'), 'source' => 'batch', 'batch_no' => $batchNo]);
+        $this->assertSame([Order::SOURCE_API, null], [$api->source, $api->batch_no]);
+        $batchOrders = Order::where('merchant_id', $merchant->id)->where('id', '<>', $api->id)->get();
+        $this->assertSame([[Order::SOURCE_BATCH, $batchNo], [Order::SOURCE_BATCH, $batchNo]], $batchOrders->map(static fn (Order $o) => [$o->source, $o->batch_no])->all());
+
+        $list = fn (array $query) => $this->body($this->jsonRequest('GET', '/merchant/orders?' . http_build_query($query), $token));
+        // 按批次号查：只有这一批，列表带来源和批次号，汇总也只算这一批
+        $byBatch = $list(['batch_no' => $batchNo]);
+        $this->assertEqualsCanonicalizing([$first, $second], array_column($byBatch['data'], 'mobile'));
+        $this->assertSame([[Order::SOURCE_BATCH, $batchNo], [Order::SOURCE_BATCH, $batchNo]], array_map(static fn (array $r) => [$r['source'], $r['batch_no']], $byBatch['data']));
+        $this->assertSame(2, $byBatch['summary']['order_count']);
+        // 按来源筛
+        $this->assertSame([$api->order_no], array_column($list(['source' => 'api'])['data'], 'order_no'));
+        $this->assertCount(2, $list(['source' => 'batch'])['data']);
+        $this->assertCount(3, $list(['source' => 'nope'])['data'], '不认识的来源不筛');
+        // 查不到的批次：200、空列表
+        $empty = $list(['batch_no' => 'B' . bin2hex(random_bytes(8))]);
+        $this->assertSame([[], 0], [$empty['data'], $empty['summary']['order_count']]);
+        // 详情也带来源和批次号
+        $detail = $this->body($this->jsonRequest('GET', '/merchant/orders/' . $batchOrders[0]->id, $token));
+        $this->assertSame([Order::SOURCE_BATCH, $batchNo], [$detail['source'], $detail['batch_no']]);
+        // 开放接口查单不返回来源和批次号（返回内容不变）
+        $this->assertArrayNotHasKey('source', make(OrderService::class)->present($api));
     }
 
     public function testRejectsInvalidRequests()

@@ -32,6 +32,12 @@ export const orderStatusLabels: LabelMap = {
   failed: { label: '失败（已退款）', type: 'warning' },
 }
 
+/** 下单来源 */
+export const orderSourceLabels: LabelMap = {
+  api: { label: '接口', type: 'info' },
+  batch: { label: '批量下单', type: 'primary' },
+}
+
 export const operatorLabels: LabelMap = {
   cmcc: { label: '移动' },
   cucc: { label: '联通' },

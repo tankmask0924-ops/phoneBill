@@ -48,6 +48,12 @@ export const shelfStatusLabels: LabelMap = {
 
 /** 运营商，见 App\Enum\Operator */
 /** type 也用来给按运营商区分的表格行上底色（见省份商品统计） */
+/** 下单来源 */
+export const orderSourceLabels: LabelMap = {
+  api: { label: '接口', type: 'info' },
+  batch: { label: '批量下单', type: 'primary' },
+}
+
 export const operatorLabels: LabelMap = {
   cmcc: { label: '移动', type: 'success' },
   cucc: { label: '联通', type: 'warning' },

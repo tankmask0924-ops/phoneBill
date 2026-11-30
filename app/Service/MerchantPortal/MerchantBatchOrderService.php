@@ -129,7 +129,7 @@ class MerchantBatchOrderService extends AbstractService
                     'product_code' => $productCode,
                     'mobile' => $mobile,
                     'merchant_order_no' => $merchantOrderNo,
-                ]);
+                ], $batchNo);
             } catch (OpenApiException $e) {
                 $items[] = array_replace($item, ['error' => $this->reason($e)]);
 

@@ -137,9 +137,9 @@ class MerchantPortalService extends AbstractService
     }
 
     /**
-     * 订单列表、导出共用的筛选。没传日期、也不是按单号 / 手机号查时，默认最近 7 天。
+     * 订单列表、导出共用的筛选。没传日期、也不是按单号 / 手机号 / 批次号查时，默认最近 7 天。
      *
-     * @param array<string, mixed> $query keyword（平台 / 商户订单号）/ mobile（可多个，见 FiltersByMobiles）/ status（processing / success / failed）/ operator / province / face_value / category_id / created_from / created_to
+     * @param array<string, mixed> $query keyword（平台 / 商户订单号）/ batch_no（批次号，精确匹配）/ source（api / batch）/ mobile（可多个，见 FiltersByMobiles）/ status（processing / success / failed）/ operator / province / face_value / category_id / created_from / created_to
      */
     public function filteredOrders(Merchant $merchant, array $query): Builder
     {
@@ -147,6 +147,13 @@ class MerchantPortalService extends AbstractService
         $keyword = trim((string) ($query['keyword'] ?? ''));
         if ($keyword !== '') {
             $builder->where(fn ($q) => $q->where('order_no', $keyword)->orWhere('merchant_order_no', $keyword));
+        }
+        $batchNo = trim(is_string($query['batch_no'] ?? null) ? $query['batch_no'] : '');
+        if ($batchNo !== '') {
+            $builder->where('batch_no', $batchNo);
+        }
+        if (in_array($query['source'] ?? null, Order::SOURCES, true)) {
+            $builder->where('source', $query['source']);
         }
         $byMobile = $this->applyMobileFilter($builder, $query['mobile'] ?? null);
         if (is_string($query['status'] ?? null) && isset(self::STATUS_FILTER[$query['status']])) {
@@ -164,7 +171,8 @@ class MerchantPortalService extends AbstractService
         if (is_numeric($query['category_id'] ?? null)) {
             $builder->whereIn('product_id', $this->productDao->idsByCategory((int) $query['category_id']));
         }
-        $this->applyDateRange($builder, $query, $keyword !== '' || $byMobile);
+        // 按批次查时一批的订单都在一起，不限默认时间范围
+        $this->applyDateRange($builder, $query, $keyword !== '' || $batchNo !== '' || $byMobile);
 
         return $builder;
     }
@@ -326,7 +334,9 @@ class MerchantPortalService extends AbstractService
         $unclear = $this->attemptDao->unclearProcessing(array_map(static fn (Order $o) => $o->id, $orders));
 
         return array_map(function (Order $o) use ($unclear) {
-            $presented = ['id' => $o->id, 'product_name' => $o->product_name, 'province' => $o->province] + $this->orderService->present($o);
+            // 来源、批次号只在后台展示，不放进 OrderService::present()（开放接口查单和回调通知用的，加字段会改变签名内容）
+            $presented = ['id' => $o->id, 'product_name' => $o->product_name, 'province' => $o->province, 'source' => $o->source, 'batch_no' => $o->batch_no]
+                + $this->orderService->present($o);
             if ($o->abnormalForMerchant(isset($unclear[$o->id]))) {
                 $presented['status'] = 'abnormal';
             } elseif ($o->status === Order::STATUS_TIMEOUT) {

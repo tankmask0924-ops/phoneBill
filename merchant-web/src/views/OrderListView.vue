@@ -8,10 +8,12 @@ import { cleanParams, submitExport } from '@/utils/export'
 import { usePagedList } from '@/utils/paged'
 import { onMounted, ref } from 'vue'
 import { type Order, type OrderDetail, type OrderFilterOptions, type OrderSummary, portalApi } from '@/api/portal'
-import { balanceTypeLabels, labelOf, operatorLabels, orderStatusLabels, toOptions } from '@/utils/labels'
+import { balanceTypeLabels, labelOf, operatorLabels, orderSourceLabels, orderStatusLabels, toOptions } from '@/utils/labels'
 
 type Filters = {
   keyword: string
+  batch_no: string
+  source: string
   mobile: string
   status: string
   operator: string
@@ -46,7 +48,7 @@ const list = usePagedList<Order, Filters>(
       summary.value = result.summary
       return result
     }),
-  { keyword: '', mobile: '', status: '', operator: '', province: '', face_value: '', category_id: '', dates: recentDays() },
+  { keyword: '', batch_no: '', source: '', mobile: '', status: '', operator: '', province: '', face_value: '', category_id: '', dates: recentDays() },
   20,
 )
 const { rows, total, page, perPage, loading, filters } = list
@@ -60,6 +62,14 @@ async function exportOrders() {
   } finally {
     exporting.value = false
   }
+}
+
+/** 点列表里的批次号：只看这一批（按批次查不限时间） */
+function filterBatch(batchNo: string) {
+  filters.batch_no = batchNo
+  filters.dates = null
+  detailVisible.value = false
+  list.search()
 }
 
 const detailVisible = ref(false)
@@ -114,6 +124,14 @@ onMounted(async () => {
     <el-form inline @submit.prevent="list.search">
       <el-form-item>
         <el-input v-model="filters.keyword" placeholder="平台 / 商户订单号" clearable style="width: 200px" />
+      </el-form-item>
+      <el-form-item>
+        <el-input v-model="filters.batch_no" placeholder="批次号" clearable style="width: 210px" />
+      </el-form-item>
+      <el-form-item>
+        <el-select v-model="filters.source" placeholder="来源" clearable style="width: 110px">
+          <el-option v-for="o in toOptions(orderSourceLabels)" :key="o.value" v-bind="o" />
+        </el-select>
       </el-form-item>
       <el-form-item>
         <el-input
@@ -203,6 +221,12 @@ onMounted(async () => {
       <el-table-column type="selection" width="44" fixed="left" />
       <el-table-column prop="order_no" label="平台订单号" width="210" />
       <el-table-column prop="merchant_order_no" label="商户订单号" min-width="160" />
+      <el-table-column label="来源" width="200">
+        <template #default="{ row }">
+          <StatusTag :map="orderSourceLabels" :value="row.source" />
+          <el-button v-if="row.batch_no" link type="primary" class="batch-no" @click="filterBatch(row.batch_no)">{{ row.batch_no }}</el-button>
+        </template>
+      </el-table-column>
       <el-table-column prop="product_name" label="商品" min-width="110" />
       <el-table-column label="号码" width="180">
         <template #default="{ row }">
@@ -252,6 +276,11 @@ onMounted(async () => {
         <el-descriptions :column="2" border size="small">
           <el-descriptions-item label="平台订单号">{{ detail.order_no }}</el-descriptions-item>
           <el-descriptions-item label="商户订单号">{{ detail.merchant_order_no }}</el-descriptions-item>
+          <el-descriptions-item label="来源"><StatusTag :map="orderSourceLabels" :value="detail.source" /></el-descriptions-item>
+          <el-descriptions-item label="批次号">
+            <el-button v-if="detail.batch_no" link type="primary" @click="filterBatch(detail.batch_no)">{{ detail.batch_no }}</el-button>
+            <template v-else>-</template>
+          </el-descriptions-item>
           <el-descriptions-item label="商品">{{ detail.product_name }}（{{ detail.product_code }}）</el-descriptions-item>
           <el-descriptions-item label="号码">
             {{ detail.mobile }}
@@ -330,6 +359,11 @@ onMounted(async () => {
 
 .copy-dropdown {
   margin: 0 12px;
+}
+
+.batch-no {
+  margin-left: 6px;
+  font-size: 12px;
 }
 
 h4 {

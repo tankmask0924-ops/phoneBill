@@ -118,6 +118,25 @@ class MerchantExportTest extends HttpTestCase
         $this->assertSame(404, $this->jsonRequest('GET', "/merchant/exports/{$record['id']}/download", $otherToken)->getStatusCode());
     }
 
+    public function testExportOrdersByBatchNo()
+    {
+        $merchant = $this->createMerchant('500.00');
+        $token = $this->merchantLogin($merchant);
+        $batched = $this->createOrder($merchant, Order::STATUS_SUCCESS);
+        $this->createOrder($merchant, Order::STATUS_SUCCESS);
+        $batchNo = 'B' . bin2hex(random_bytes(8));
+        Order::where('id', $batched->id)->update(['source' => Order::SOURCE_BATCH, 'batch_no' => $batchNo]);
+
+        $record = $this->body($this->jsonRequest('POST', '/merchant/exports', $token, ['type' => 'orders', 'filters' => ['batch_no' => $batchNo, 'source' => 'batch']]));
+        $this->assertSame(['batch_no' => $batchNo, 'source' => 'batch'], $record['filters']);
+        make(MerchantExportService::class)->generate($record['id']);
+        $lines = array_values(array_filter(explode("\n", $this->fileBody($this->jsonRequest('GET', "/merchant/exports/{$record['id']}/download", $token)))));
+        $this->assertCount(2, $lines, '表头 + 这一批的一行');
+        $this->assertStringStartsWith("\xEF\xBB\xBF平台订单号,商户订单号,来源,批次号,", $lines[0]);
+        $this->assertStringContainsString($batched->order_no . "\t", $lines[1]);
+        $this->assertStringContainsString("批量下单,\"{$batchNo}\t\"", $lines[1]);
+    }
+
     public function testExportBalanceLogsAndLimits()
     {
         $merchant = $this->createMerchant('500.00');

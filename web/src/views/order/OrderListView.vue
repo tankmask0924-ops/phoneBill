@@ -22,6 +22,7 @@ import {
   labelOf,
   notifyStatusLabels,
   operatorLabels,
+  orderSourceLabels,
   orderStatusLabels,
   toOptions,
 } from '@/utils/labels'
@@ -37,6 +38,8 @@ const canReverse = computed(() => permission.can('order.reverse'))
 
 type Filters = {
   keyword: string
+  batch_no: string
+  source: string
   mobile: string
   merchant_id: number | ''
   supplier_id: number | ''
@@ -67,7 +70,7 @@ const list = usePagedList<Order, Filters>(
       return result
     }),
   // 异常订单页不限时间：异常订单不管多久都要处理
-  { keyword: '', mobile: '', merchant_id: '', supplier_id: '', status: '', operator: '', province: '', face_value: '', dates: props.abnormal ? null : recentDays() },
+  { keyword: '', batch_no: '', source: '', mobile: '', merchant_id: '', supplier_id: '', status: '', operator: '', province: '', face_value: '', dates: props.abnormal ? null : recentDays() },
   20,
 )
 const { rows, total, page, perPage, loading, filters } = list
@@ -87,6 +90,14 @@ async function exportCsv() {
 }
 
 // ---- 详情与人工处理 ----
+/** 点列表里的批次号：只看这一批（按批次查不限时间） */
+function filterBatch(batchNo: string) {
+  filters.batch_no = batchNo
+  filters.dates = null
+  detailVisible.value = false
+  list.search()
+}
+
 const detailVisible = ref(false)
 const detail = ref<OrderDetail | null>(null)
 const detailLoading = ref(false)
@@ -431,6 +442,14 @@ onMounted(async () => {
         <el-input v-model="filters.keyword" placeholder="平台 / 商户订单号、提交单号" clearable style="width: 220px" />
       </el-form-item>
       <el-form-item>
+        <el-input v-model="filters.batch_no" placeholder="批次号" clearable style="width: 210px" />
+      </el-form-item>
+      <el-form-item>
+        <el-select v-model="filters.source" placeholder="来源" clearable style="width: 110px">
+          <el-option v-for="o in toOptions(orderSourceLabels)" :key="o.value" v-bind="o" />
+        </el-select>
+      </el-form-item>
+      <el-form-item>
         <el-input
           v-model="filters.mobile"
           type="textarea"
@@ -543,6 +562,12 @@ onMounted(async () => {
       <el-table-column prop="order_no" label="平台订单号" width="210" />
       <el-table-column prop="merchant_name" label="商户" min-width="110" />
       <el-table-column prop="merchant_order_no" label="商户订单号" min-width="150" />
+      <el-table-column label="来源" width="200">
+        <template #default="{ row }">
+          <StatusTag :map="orderSourceLabels" :value="row.source" />
+          <el-button v-if="row.batch_no" link type="primary" class="batch-no" @click="filterBatch(row.batch_no)">{{ row.batch_no }}</el-button>
+        </template>
+      </el-table-column>
       <el-table-column label="号码" width="210">
         <template #default="{ row }">
           {{ row.mobile }}
@@ -628,6 +653,10 @@ onMounted(async () => {
             <div v-if="detail.abnormal_reason" class="muted">{{ detail.abnormal_reason }}</div>
           </el-descriptions-item>
           <el-descriptions-item label="商户">{{ detail.merchant_name }}</el-descriptions-item>
+          <el-descriptions-item label="来源">
+            <StatusTag :map="orderSourceLabels" :value="detail.source" />
+            <el-button v-if="detail.batch_no" link type="primary" class="batch-no" @click="filterBatch(detail.batch_no)">{{ detail.batch_no }}</el-button>
+          </el-descriptions-item>
           <el-descriptions-item label="商品">{{ detail.product_name }}（{{ detail.product_code }}）</el-descriptions-item>
           <el-descriptions-item label="号码">
             {{ detail.mobile }}
@@ -859,6 +888,11 @@ onMounted(async () => {
 
 .copy-dropdown {
   margin: 0 12px;
+}
+
+.batch-no {
+  margin-left: 6px;
+  font-size: 12px;
 }
 
 .actions .el-button + .el-button {

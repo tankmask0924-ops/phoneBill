@@ -27,6 +27,10 @@ export interface Order {
   id: number
   order_no: string
   merchant_order_no: string
+  /** 下单来源：api 开放接口 / batch 商户后台批量下单 */
+  source: 'api' | 'batch'
+  /** 批量下单的批次号，其他来源为 null */
+  batch_no: string | null
   product_code: string
   product_name: string
   mobile: string

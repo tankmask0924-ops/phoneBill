@@ -81,8 +81,9 @@ class OrderService extends AbstractService
 
     /**
      * @param array<string, mixed> $params product_code / mobile / merchant_order_no / notify_url（可选）
+     * @param null|string $batchNo 商户后台批量下单的批次号（来源记 batch）；开放接口下单不传（来源记 api），不能从请求参数里取
      */
-    public function create(Merchant $merchant, array $params): Order
+    public function create(Merchant $merchant, array $params, ?string $batchNo = null): Order
     {
         $merchantOrderNo = $this->string($params, 'merchant_order_no');
         if (preg_match('/^[A-Za-z0-9_-]{1,64}$/', $merchantOrderNo) !== 1) {
@@ -136,7 +137,7 @@ class OrderService extends AbstractService
             $order = null;
             for ($try = 1; $order === null; ++$try) {
                 try {
-                    $order = $this->createAndCharge($merchant, $merchantOrderNo, $quote, $mobile, $operator, $province, $city, $price, $notifyUrl);
+                    $order = $this->createAndCharge($merchant, $merchantOrderNo, $quote, $mobile, $operator, $province, $city, $price, $notifyUrl, $batchNo);
                 } catch (QueryException $e) {
                     // 平台订单号撞了（同一秒随机数相同）：换一个号重试
                     if ($try < 3 && str_contains($e->getMessage(), 'orders_order_no_unique')) {
@@ -304,13 +305,15 @@ class OrderService extends AbstractService
      *
      * @param array<string, mixed> $quote MerchantPriceService::quote()
      */
-    private function createAndCharge(Merchant $merchant, string $merchantOrderNo, array $quote, string $mobile, string $operator, string $province, ?string $city, string $price, string $notifyUrl): Order
+    private function createAndCharge(Merchant $merchant, string $merchantOrderNo, array $quote, string $mobile, string $operator, string $province, ?string $city, string $price, string $notifyUrl, ?string $batchNo): Order
     {
-        return Db::transaction(function () use ($merchant, $merchantOrderNo, $quote, $mobile, $operator, $province, $city, $price, $notifyUrl) {
+        return Db::transaction(function () use ($merchant, $merchantOrderNo, $quote, $mobile, $operator, $province, $city, $price, $notifyUrl, $batchNo) {
             $order = $this->orderDao->create([
                 'order_no' => $this->orderNoGenerator->next(),
                 'merchant_id' => $merchant->id,
                 'merchant_order_no' => $merchantOrderNo,
+                'source' => $batchNo === null ? Order::SOURCE_API : Order::SOURCE_BATCH,
+                'batch_no' => $batchNo,
                 'product_id' => $quote['product_id'],
                 'product_code' => $quote['product_code'],
                 'product_name' => $quote['product_name'],

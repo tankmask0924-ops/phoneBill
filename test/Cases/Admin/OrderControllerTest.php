@@ -642,6 +642,32 @@ class OrderControllerTest extends HttpTestCase
     /**
      * @return array{0: Merchant, 1: Product, 2: SupplierProduct}
      */
+    public function testSourceAndBatchNoFilters()
+    {
+        $token = $this->loginAs($this->createAdminWithPermissions(['order.view']));
+        [$merchant, $product, $sp] = $this->fixture();
+        $api = $this->createOrder($merchant, $product, $sp, Order::STATUS_SUCCESS);
+        $batched = $this->createOrder($merchant, $product, $sp, Order::STATUS_FAILED);
+        $batchNo = 'B' . bin2hex(random_bytes(8));
+        Order::where('id', $batched->id)->update(['source' => Order::SOURCE_BATCH, 'batch_no' => $batchNo]);
+        $list = fn (array $query) => $this->body($this->jsonRequest('GET', '/admin/orders?' . http_build_query($query), $token));
+
+        $rows = array_column($list(['merchant_id' => $merchant->id])['data'], null, 'id');
+        $this->assertSame([Order::SOURCE_API, null], [$rows[$api->id]['source'], $rows[$api->id]['batch_no']], '默认来源是接口');
+        $this->assertSame([Order::SOURCE_BATCH, $batchNo], [$rows[$batched->id]['source'], $rows[$batched->id]['batch_no']]);
+        $this->assertSame([$batched->id], array_column($list(['batch_no' => $batchNo])['data'], 'id'), '按批次号查不限商户、不限默认时间');
+        $this->assertSame([$api->id], array_column($list(['merchant_id' => $merchant->id, 'source' => 'api'])['data'], 'id'));
+        $this->assertSame([$batched->id], array_column($list(['merchant_id' => $merchant->id, 'source' => 'batch'])['data'], 'id'));
+        $empty = $list(['batch_no' => 'B_no_such_batch']);
+        $this->assertSame([[], 0], [$empty['data'], $empty['summary']['order_count']]);
+        $this->assertSame([Order::SOURCE_BATCH, $batchNo], [($d = $this->body($this->jsonRequest('GET', "/admin/orders/{$batched->id}", $token)))['source'], $d['batch_no']]);
+
+        // 导出带来源和批次号
+        $csv = (string) $this->jsonRequest('GET', "/admin/orders/export?batch_no={$batchNo}", $token)->getBody();
+        $this->assertStringContainsString('来源,批次号', $csv);
+        $this->assertStringContainsString("批量下单,\"{$batchNo}\t\"", $csv);
+    }
+
     private function fixture(): array
     {
         $sp = $this->createSupplierProduct($this->createSupplier(), ['cmcc'], 100, '98.00');
