@@ -47,6 +47,9 @@ class MerchantCatalogService extends AbstractService
     #[Inject]
     protected ProductCategoryDao $categoryDao;
 
+    #[Inject]
+    protected MerchantPricePlanService $pricePlanService;
+
     /**
      * 已开通、且平台商品还在上架的，按面值排。
      *
@@ -86,6 +89,8 @@ class MerchantCatalogService extends AbstractService
     /**
      * 商户后台「可下单商品」：每个商品按运营商列出价格，以及平台整体近 7 天（不含今天）的成功率、平均耗时。
      * 没有订单的运营商统计为 null。带上商品分类和分类备注（老商品可能没有分类，为 null），前端按分类分 tab。
+     * 带上分类的号码限制（mobile_limit：周期天数、周期内最多几单、同时最多几单充值中，0 不限；没有分类时为 null），
+     * 每个运营商带上待生效的定时调价（upcoming：最早生效的那一次，没有为 null）。
      * 折扣 = 售价 / 面值 × 100，保留 2 位（前端显示成百分比）。
      *
      * @return array{from: string, to: string, products: list<array<string, mixed>>, categories: list<array{id: int, name: string}>}
@@ -98,20 +103,30 @@ class MerchantCatalogService extends AbstractService
         $categories = $this->categoryDao->optionsFor($models->pluck('category_id')->filter()->unique()->values()->all());
         $categoryNames = array_column($categories, 'name', 'id');
         $categoryRemarks = $this->categoryDao->remarksFor(array_column($categories, 'id'));
+        $mobileLimits = $this->categoryDao->mobileLimitsFor(array_column($categories, 'id'));
         $from = date('Y-m-d', strtotime('-' . self::STATS_DAYS . ' days'));
         $to = date('Y-m-d', strtotime('-1 day'));
         $totals = $this->statDao->rangeTotalsByOperator(array_values(array_map('intval', $ids)), $from, $to);
+        $upcoming = $this->pricePlanService->upcoming($merchant->id);
 
         foreach ($products as &$product) {
-            $productTotals = $totals[(int) ($ids[$product['product_code']] ?? 0)] ?? [];
+            $productId = (int) ($ids[$product['product_code']] ?? 0);
+            $productTotals = $totals[$productId] ?? [];
+            $product['product_id'] = $productId;
             $categoryId = $models->get($product['product_code'])?->category_id;
             $product['category_id'] = $categoryId;
             $product['category_name'] = $categoryId === null ? null : ($categoryNames[$categoryId] ?? null);
             $product['category_remark'] = $categoryId === null ? null : (($categoryRemarks[$categoryId] ?? '') ?: null);
+            $product['mobile_limit'] = $categoryId === null ? null : ($mobileLimits[$categoryId] ?? null);
             $product['operators'] = [];
             foreach ($product['prices'] as $operator => $price) {
                 $t = $productTotals[$operator] ?? null;
-                $product['operators'][] = ['operator' => $operator, 'price' => $price, 'discount' => self::discount((string) $price, (int) $product['face_value'])] + ($t === null
+                $product['operators'][] = [
+                    'operator' => $operator,
+                    'price' => $price,
+                    'discount' => self::discount((string) $price, (int) $product['face_value']),
+                    'upcoming' => $upcoming[$productId][$operator] ?? null,
+                ] + ($t === null
                     ? ['order_count' => 0, 'success_rate' => null, 'avg_duration' => null]
                     : array_intersect_key(
                         ProductStatsAdminService::summarize($t['order_count'], $t['success_count'], $t['failed_count'], $t['total_duration']),

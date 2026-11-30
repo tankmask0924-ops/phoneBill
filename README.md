@@ -119,7 +119,7 @@ npm run build        # 产物在 web/dist，部署在 /yhylhf/ 路径下（入�
 
 ## 商户后台（merchant-web/）
 
-独立的前端项目，技术栈和 `web/` 一样，和管理端分开构建、分开部署（管理端可以只放内网）。
+独立的前端项目，技术栈和 `web/` 一样（另外用 ECharts 画价格走势图），和管理端分开构建、分开部署（管理端可以只放内网）。
 
 ```bash
 cd merchant-web
@@ -161,9 +161,10 @@ npm run build        # 产物在 merchant-web/dist，部署在 /merchant/ 路径
 | GET | `/admin/segments/lookup` | `risk.view` |
 | GET | `/admin/risk/blacklist`、`/admin/risk/maintenances`、`/admin/risk/maintenances/options` | `risk.view` |
 | POST/DELETE | `/admin/risk/blacklist`、`/admin/risk/blacklist/{id}`、`/admin/risk/maintenances`、`/{id}/finish` | `risk.manage` |
-| GET | `/admin/merchants`、`/options`、`/{id}/products`、`/{id}/available-products`、`/admin/balance-logs`、`/admin/balance-logs/export` | `merchant.view` |
+| GET | `/admin/merchants`、`/options`、`/{id}/products`、`/{id}/available-products`、`/{id}/price-plans`（定时调价）、`/{id}/price-logs`（调价记录）、`/admin/balance-logs`、`/admin/balance-logs/export` | `merchant.view` |
 | POST/PUT/DELETE | `/admin/merchants`、`/{id}`、`/{id}/status`、`/{id}/secret`；`DELETE /admin/merchants/{id}`（软删除） | `merchant.manage` |
-| PUT | `/admin/merchants/{id}/products/{productId}` | `merchant.price` |
+| PUT/POST | `PUT /admin/merchants/{id}/products/{productId}`（改价记调价记录）；`POST /admin/merchants/{id}/price-plans`（新建定时调价）、`/{id}/price-plans/{planId}/cancel` | `merchant.price` |
+| GET/POST/PUT/DELETE | `/admin/announcements`、`/merchant-options`、`/{id}`、`/{id}/status`（发布 / 下线）、`/{id}/reads`（已读情况）；`DELETE /{id}` 是软删除 | `announcement.manage` |
 | POST | `/admin/merchants/{id}/balance` | `merchant.balance` |
 | PUT | `/admin/merchants/{id}/credit-limit`（授信额度） | `merchant.credit` |
 | GET | `/admin/orders`、`/filter-options`、`/export`、`/{id}`；`/admin/dashboard`（首页汇总，含销售额和利润）、`/admin/dashboard/order-todos`（异常订单数）、`/admin/dashboard/stats`（经营统计，按日期范围汇总省份统计、省份商品统计）；`/admin/product-stats/provinces`、`/province-products`（省份统计、省份商品统计，含成功金额和利润） | `order.view` |
@@ -175,7 +176,7 @@ npm run build        # 产物在 merchant-web/dist，部署在 /merchant/ 路径
 | POST/DELETE | `/admin/merchants/{id}/users`、`/{id}/users/{userId}/status`、`/{id}/users/{userId}/password`、`/{id}/users/{userId}/unbind-mobile`；`DELETE /admin/merchants/{id}/users/{userId}`（软删除） | `merchant.manage` |
 | POST | `/merchant/auth/login`、`/merchant/auth/login/sms-code`、`/merchant/auth/login/verify`（开启了登录短信验证时第二步验证短信） | 公开（商户后台） |
 | GET/PUT/POST | `/merchant/auth/me`、`/merchant/auth/password`、`/merchant/auth/mobile/code`、`PUT /merchant/auth/mobile`（绑定 / 修改手机，要登录密码 + 验证码）、`PUT /merchant/auth/sms-login`（开关登录短信验证，要登录密码）、`PUT /merchant/account/balance-alert`（余额提醒阈值） | 商户登录 |
-| GET | `/merchant/dashboard`、`/orders`、`/order-filter-options`、`/orders/{id}`、`/balance-logs`、`/products`（可下单商品和近 7 天统计）、`/account`、`/statements`、`/statements/{日期}`（对账单和加款 / 下单明细） | 商户登录，只能看自己的数据 |
+| GET | `/merchant/dashboard`、`/orders`、`/order-filter-options`、`/orders/{id}`、`/balance-logs`、`/products`（可下单商品和近 7 天统计、号码限制、待生效调价）、`/products/price-trend`（价格走势）、`/account`、`/statements`、`/statements/{日期}`（对账单和加款 / 下单明细）、`/announcements`、`/announcements/unread`；`POST /announcements/{id}/read`（记已读） | 商户登录，只能看自己的数据 |
 | PUT/POST | `/merchant/account/ip-whitelist`、`/merchant/account/reset-secret`（平台启用短信时还要验证码，`POST /merchant/account/reset-secret/code` 发到绑定手机） | 商户登录，要再输一次登录密码 |
 | — | 平台启用短信后，没绑定手机的商户账号只能调 `/merchant/auth/me`、`/password`、`/mobile/code`、`/mobile`，其他商户后台接口 403，必须先绑定手机 | — |
 | GET/POST | `/merchant/exports`（导出订单记录 / 资金流水，异步生成 CSV，保留 7 天）、`/merchant/exports/{id}/download` | 商户登录，只能看、下载自己的 |
@@ -189,6 +190,7 @@ npm run build        # 产物在 merchant-web/dist，部署在 /merchant/ 路径
 - 线上不要配 `SUPPLIER_MOCK_ENABLED`（默认关）：开着时后台能建「固定返回成功」的模拟供应商
 - 确认容器里有 `crontab-dispatcher`、`async-queue`（默认 2 个）、`async-queue-notify` 这几个进程，否则定时任务和异步队列不执行
 - 平台启用了短信时管理员登录要短信验证码，没有手机号的管理员登不上：上线前先在「管理员账号」里给每个管理员补上手机号，或用 `admin:set-mobile` 设置
+- 新增了权限 `announcement.manage`（商户公告），部署后执行 `admin:sync-permissions` 超级管理员才有；其他角色要在「角色权限」里勾上
 - 部署后执行 `admin:sync-permissions`；这次加了登录态的 aud 校验，已登录的管理员需要重新登录一次
 
 ## 清理订单和商品（上线前清测试数据）

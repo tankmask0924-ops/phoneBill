@@ -79,6 +79,12 @@ class PortalController extends AbstractController
         return $this->portalService->products($this->merchant());
     }
 
+    #[GetMapping(path: 'products/price-trend')]
+    public function priceTrend(): array
+    {
+        return $this->portalService->priceTrend($this->merchant(), $this->request->all());
+    }
+
     #[GetMapping(path: 'account')]
     public function account(): array
     {

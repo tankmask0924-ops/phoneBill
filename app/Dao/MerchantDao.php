@@ -66,6 +66,41 @@ class MerchantDao extends AbstractDao
     }
 
     /**
+     * 没删除的商户（发公告时选商户用），按 id 排。
+     *
+     * @return list<array{id: int, name: string, status: string}>
+     */
+    public function options(): array
+    {
+        return $this->newQuery()->orderBy('id')->get(['id', 'name', 'status'])
+            ->map(static fn (Merchant $m) => ['id' => $m->id, 'name' => $m->name, 'status' => $m->status])
+            ->values()->all();
+    }
+
+    /**
+     * 这些 id 里没删除的商户 id。
+     *
+     * @param list<int> $ids
+     * @return list<int>
+     */
+    public function existingIds(array $ids): array
+    {
+        if ($ids === []) {
+            return [];
+        }
+
+        return $this->newQuery()->whereIn('id', $ids)->pluck('id')->map(static fn ($v) => (int) $v)->all();
+    }
+
+    /**
+     * 没删除的商户数。
+     */
+    public function countAll(): int
+    {
+        return $this->newQuery()->count();
+    }
+
+    /**
      * 商户名称有没有被用过，含已删除的（数据库唯一索引也算已删除的）。
      */
     public function nameTaken(string $name, ?int $exceptId = null): bool

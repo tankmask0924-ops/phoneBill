@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import StatusTag from '@/components/StatusTag.vue'
+import MerchantPriceLogPanel from './MerchantPriceLogPanel.vue'
+import MerchantPricePlanPanel from './MerchantPricePlanPanel.vue'
 import { recentDays } from '@/utils/date'
 import { usePagedList } from '@/utils/paged'
 import { ElMessage, ElMessageBox, type FormInstance, type FormRules } from 'element-plus'
@@ -257,6 +259,11 @@ const productsLoading = ref(false)
  */
 type DraftRow = MerchantProduct & { draft: Partial<Record<OperatorCode, string>> }
 const productRows = ref<DraftRow[]>([])
+/** 抽屉里的页签：商品与价格 / 定时调价 / 调价记录 */
+const drawerTab = ref<'prices' | 'plans' | 'logs'>('prices')
+/** 已开通（含已关闭）的商品，定时调价、调价记录筛选用 */
+const openedProducts = computed(() => productRows.value.filter((p) => p.status !== 'none'))
+const priceLogPanel = ref<InstanceType<typeof MerchantPriceLogPanel>>()
 
 /** 按运营商分 tab（商品覆盖这个运营商就算），只在前端筛选、分页 */
 type OperatorTab = 'all' | OperatorCode
@@ -360,6 +367,7 @@ function openProducts(row: Merchant) {
   productKeyword.value = ''
   productOpenFilter.value = 'all'
   productPage.value = 1
+  drawerTab.value = 'prices'
   productsVisible.value = true
   loadProducts()
 }
@@ -376,6 +384,7 @@ async function saveProduct(row: DraftRow, status?: string) {
   const saved = await merchantApi.saveProduct(row.merchant_id, row.product_id, { status: status ?? row.status, prices: row.draft })
   const action = row.status === 'none' ? `已开通「${row.product_name}」` : '已保存'
   ElMessage.success(saved.warnings.length > 0 ? `${action}，有 ${saved.warnings.length} 条提醒` : action)
+  priceLogPanel.value?.load()
   await loadProducts()
   await list.load()
 }
@@ -690,73 +699,86 @@ onMounted(async () => {
 
   <!-- 商品与价格 -->
   <el-drawer v-model="productsVisible" :title="`商品与价格 - ${productsTarget?.name ?? ''}`" size="80%">
-    <el-tabs v-model="productTab" class="product-tabs">
-      <el-tab-pane v-for="t in operatorTabs" :key="t.name" :name="t.name" :label="`${t.label} (${tabCount(t.name)})`" />
+    <el-tabs v-model="drawerTab" type="card">
+      <el-tab-pane name="prices" label="商品与价格" />
+      <el-tab-pane name="plans" label="定时调价" />
+      <el-tab-pane name="logs" label="调价记录" />
     </el-tabs>
-    <div class="product-toolbar">
-      <el-input v-model="productKeyword" placeholder="按商品名称 / 编码筛选" clearable style="width: 260px" />
-      <el-radio-group v-model="productOpenFilter">
-        <el-radio-button value="all">全部</el-radio-button>
-        <el-radio-button value="active">已开通</el-radio-button>
-        <el-radio-button value="disabled">已关闭</el-radio-button>
-        <el-radio-button value="none">未开通</el-radio-button>
-      </el-radio-group>
-      <span class="muted">共 {{ productRows.length }} 个平台商品，已开通 {{ openedCount }} 个；未开通的按默认售价带出价格，核对后点「开通」</span>
-    </div>
-    <el-table
-      v-loading="productsLoading"
-      :data="pagedProducts"
-      border
-      :empty-text="productRows.length === 0 ? '还没有上架的平台商品' : '没有符合条件的商品'"
-    >
-      <el-table-column label="商品" min-width="160">
-        <template #default="{ row }">
-          <div>{{ row.product_name }}</div>
-          <div class="muted">{{ row.product_code }} · {{ row.face_value }} 元</div>
-          <el-tooltip v-if="row.warnings.length > 0" placement="top">
-            <template #content>
-              <div v-for="w in row.warnings" :key="w">{{ w }}</div>
-            </template>
-            <span class="warn-text"><el-icon><WarningFilled /></el-icon> {{ row.warnings.length }} 条提醒</span>
-          </el-tooltip>
-        </template>
-      </el-table-column>
-      <el-table-column label="各运营商价格（元）" min-width="340">
-        <template #default="{ row }">
-          <div v-if="row.operators.length === 0" class="muted">商品还没有绑定供应商商品</div>
-          <div v-for="op in visibleOperators(row as DraftRow)" :key="op" class="price-row">
-            <span class="price-label">{{ labelOf(operatorLabels, op) }}</span>
-            <el-input v-model="row.draft[op]" :disabled="!canPrice" placeholder="未设置" style="width: 110px" size="small" />
-            <span class="muted">默认 {{ row.default_prices[op] ?? '-' }}</span>
-          </div>
-        </template>
-      </el-table-column>
-      <el-table-column label="状态" width="90">
-        <template #default="{ row }">
-          <el-tag v-if="row.status === 'active'" type="success" size="small">已开通</el-tag>
-          <el-tag v-else-if="row.status === 'disabled'" type="info" size="small">已关闭</el-tag>
-          <el-tag v-else type="warning" effect="plain" size="small">未开通</el-tag>
-        </template>
-      </el-table-column>
-      <el-table-column v-if="canPrice" label="操作" width="120">
-        <template #default="{ row }">
-          <el-button v-if="row.status === 'none'" link type="primary" @click="saveProduct(row as DraftRow, 'active')">开通</el-button>
-          <template v-else>
-            <el-button link type="primary" @click="saveProduct(row as DraftRow)">保存价格</el-button>
-            <el-button v-if="row.status === 'active'" link type="danger" @click="saveProduct(row as DraftRow, 'disabled')">关闭</el-button>
-            <el-button v-else link type="success" @click="saveProduct(row as DraftRow, 'active')">开通</el-button>
+    <template v-if="productsTarget && drawerTab === 'plans'">
+      <MerchantPricePlanPanel :merchant-id="productsTarget.id" :products="openedProducts" :can-price="canPrice" />
+    </template>
+    <template v-if="productsTarget && drawerTab === 'logs'">
+      <MerchantPriceLogPanel ref="priceLogPanel" :merchant-id="productsTarget.id" :products="openedProducts" />
+    </template>
+    <div v-show="drawerTab === 'prices'">
+      <el-tabs v-model="productTab" class="product-tabs">
+        <el-tab-pane v-for="t in operatorTabs" :key="t.name" :name="t.name" :label="`${t.label} (${tabCount(t.name)})`" />
+      </el-tabs>
+      <div class="product-toolbar">
+        <el-input v-model="productKeyword" placeholder="按商品名称 / 编码筛选" clearable style="width: 260px" />
+        <el-radio-group v-model="productOpenFilter">
+          <el-radio-button value="all">全部</el-radio-button>
+          <el-radio-button value="active">已开通</el-radio-button>
+          <el-radio-button value="disabled">已关闭</el-radio-button>
+          <el-radio-button value="none">未开通</el-radio-button>
+        </el-radio-group>
+        <span class="muted">共 {{ productRows.length }} 个平台商品，已开通 {{ openedCount }} 个；未开通的按默认售价带出价格，核对后点「开通」</span>
+      </div>
+      <el-table
+        v-loading="productsLoading"
+        :data="pagedProducts"
+        border
+        :empty-text="productRows.length === 0 ? '还没有上架的平台商品' : '没有符合条件的商品'"
+      >
+        <el-table-column label="商品" min-width="160">
+          <template #default="{ row }">
+            <div>{{ row.product_name }}</div>
+            <div class="muted">{{ row.product_code }} · {{ row.face_value }} 元</div>
+            <el-tooltip v-if="row.warnings.length > 0" placement="top">
+              <template #content>
+                <div v-for="w in row.warnings" :key="w">{{ w }}</div>
+              </template>
+              <span class="warn-text"><el-icon><WarningFilled /></el-icon> {{ row.warnings.length }} 条提醒</span>
+            </el-tooltip>
           </template>
-        </template>
-      </el-table-column>
-    </el-table>
-    <el-pagination
-      v-model:current-page="productPage"
-      v-model:page-size="productPageSize"
-      class="pagination"
-      layout="total, sizes, prev, pager, next"
-      :page-sizes="[20, 50, 100]"
-      :total="filteredProducts.length"
-    />
+        </el-table-column>
+        <el-table-column label="各运营商价格（元）" min-width="340">
+          <template #default="{ row }">
+            <div v-if="row.operators.length === 0" class="muted">商品还没有绑定供应商商品</div>
+            <div v-for="op in visibleOperators(row as DraftRow)" :key="op" class="price-row">
+              <span class="price-label">{{ labelOf(operatorLabels, op) }}</span>
+              <el-input v-model="row.draft[op]" :disabled="!canPrice" placeholder="未设置" style="width: 110px" size="small" />
+              <span class="muted">默认 {{ row.default_prices[op] ?? '-' }}</span>
+            </div>
+          </template>
+        </el-table-column>
+        <el-table-column label="状态" width="90">
+          <template #default="{ row }">
+            <el-tag v-if="row.status === 'active'" type="success" size="small">已开通</el-tag>
+            <el-tag v-else-if="row.status === 'disabled'" type="info" size="small">已关闭</el-tag>
+            <el-tag v-else type="warning" effect="plain" size="small">未开通</el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column v-if="canPrice" label="操作" width="120">
+          <template #default="{ row }">
+            <el-button v-if="row.status === 'none'" link type="primary" @click="saveProduct(row as DraftRow, 'active')">开通</el-button>
+            <template v-else>
+              <el-button link type="primary" @click="saveProduct(row as DraftRow)">保存价格</el-button>
+              <el-button v-if="row.status === 'active'" link type="danger" @click="saveProduct(row as DraftRow, 'disabled')">关闭</el-button>
+              <el-button v-else link type="success" @click="saveProduct(row as DraftRow, 'active')">开通</el-button>
+            </template>
+          </template>
+        </el-table-column>
+      </el-table>
+      <el-pagination
+        v-model:current-page="productPage"
+        v-model:page-size="productPageSize"
+        class="pagination"
+        layout="total, sizes, prev, pager, next"
+        :page-sizes="[20, 50, 100]"
+        :total="filteredProducts.length"
+      />
+    </div>
   </el-drawer>
 
   <!-- 商户后台账号 -->

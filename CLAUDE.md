@@ -75,7 +75,7 @@ npm --prefix web run build          # vue-tsc + vite build，产物在 dist/
 
 - 号段、商户、商户价格、选路配置、通道维护、黑名单（Redis 集合 `blacklist:mobiles`）都走 Redis 缓存（`c:` 前缀），后台改动后由对应 Service 主动清；改这些配置相关代码时确认清缓存的调用还在（尤其要在事务提交后清）。
 - 必须存在的进程：`crontab-dispatcher`、`async-queue`、`async-queue-notify`（`app/Process/`），缺了定时任务和队列静默不执行，排查先看 `docker exec pb ps aux`。
-- 定时任务在 `app/Crontab/`：订单兜底、商品 / 省份统计、余额告警、商户消耗、商户对账单、导出清理等；对应的手动重算命令在 `app/Command/`（`stats:product-daily`、`stats:province-daily`、`stats:merchant-statement`、`segment:import`、`data:clean-orders-products` 等，用法见 README）。
+- 定时任务在 `app/Crontab/`：订单兜底、商品 / 省份统计、余额告警、商户消耗、商户对账单、商户定时调价、导出清理等；对应的手动重算命令在 `app/Command/`（`stats:product-daily`、`stats:province-daily`、`stats:merchant-statement`、`segment:import`、`data:clean-orders-products` 等，用法见 README）。
 
 ## 前端
 

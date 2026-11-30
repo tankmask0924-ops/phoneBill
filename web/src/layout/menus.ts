@@ -1,4 +1,4 @@
-import { Box, CircleClose, CreditCard, DataLine, Document, Folder, Goods, HomeFilled, Key, List, Lock, Money, OfficeBuilding, Picture, Search, Setting, Shop, ShoppingBag, Tickets, Tools, UserFilled, Wallet, Warning } from '@element-plus/icons-vue'
+import { Bell, Box, CircleClose, CreditCard, DataLine, Document, Folder, Goods, HomeFilled, Key, List, Lock, Money, OfficeBuilding, Picture, Search, Setting, Shop, ShoppingBag, Tickets, Tools, UserFilled, Wallet, Warning } from '@element-plus/icons-vue'
 import type { MenuItem } from '@/types'
 
 /** permission 对应后端 #[RequiresPermission] 的查看权限，没有权限的菜单不显示 */
@@ -34,6 +34,7 @@ export const menus: MenuItem[] = [
       { path: '/merchant/balance-logs', title: '资金流水', icon: Money, permission: 'merchant.view' },
       { path: '/merchant/funding-requests', title: '加款申请', icon: Wallet, permission: 'funding.view' },
       { path: '/merchant/receiving-accounts', title: '收款配置', icon: CreditCard, permission: 'funding.view' },
+      { path: '/merchant/announcements', title: '公告', icon: Bell, permission: 'announcement.manage' },
     ],
   },
   {

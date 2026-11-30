@@ -4,6 +4,55 @@ import { downloadCsv, http } from './http'
 
 type Query = Record<string, unknown>
 
+/** 定时调价：App\Controller\Admin\MerchantPriceController */
+export interface PricePlanItem {
+  product_id: number
+  product_code: string | null
+  product_name: string | null
+  face_value: number | null
+  operator: OperatorCode
+  price: string
+  /** 执行时的原价 */
+  old_price: string | null
+  /** 商户现在的价格 */
+  current_price: string | null
+  /** applied 已调 / skipped 跳过；还没执行为 null */
+  result: string | null
+  result_message: string | null
+}
+
+export interface PricePlan {
+  id: number
+  merchant_id: number
+  /** YYYY-MM-DD HH:mm */
+  effective_at: string
+  status: 'pending' | 'applied' | 'cancelled'
+  remark: string | null
+  admin_name: string | null
+  applied_at: string | null
+  cancelled_by_name: string | null
+  cancelled_at: string | null
+  created_at: string | null
+  items: PricePlanItem[]
+}
+
+/** 调价记录：后台手动改价、定时调价，每个变了的运营商一条 */
+export interface PriceLog {
+  id: number
+  product_id: number
+  product_code: string | null
+  product_name: string | null
+  operator: OperatorCode
+  old_price: string | null
+  /** 价格被清掉时为 null */
+  new_price: string | null
+  /** initial 上线时的价格 / manual 手动改价 / schedule 定时调价 */
+  source: string
+  plan_id: number | null
+  admin_name: string | null
+  created_at: string | null
+}
+
 /** 商户：App\Controller\Admin\MerchantController */
 export interface Merchant {
   id: number
@@ -113,6 +162,11 @@ export const merchantApi = {
   availableProducts: (id: number) => http.get<AvailableProduct[]>(`/admin/merchants/${id}/available-products`),
   saveProduct: (id: number, productId: number, data: { status?: string; prices: Partial<Record<OperatorCode, string>> }) =>
     http.put<MerchantProduct>(`/admin/merchants/${id}/products/${productId}`, data),
+  pricePlans: (id: number, params: Query) => http.get<Paged<PricePlan>>(`/admin/merchants/${id}/price-plans`, params),
+  createPricePlan: (id: number, data: { effective_at: string; remark: string; items: { product_id: number; operator: OperatorCode; price: string }[] }) =>
+    http.post<PricePlan>(`/admin/merchants/${id}/price-plans`, data),
+  cancelPricePlan: (id: number, planId: number) => http.post<PricePlan>(`/admin/merchants/${id}/price-plans/${planId}/cancel`),
+  priceLogs: (id: number, params: Query) => http.get<Paged<PriceLog>>(`/admin/merchants/${id}/price-logs`, params),
   users: (id: number) => http.get<MerchantUser[]>(`/admin/merchants/${id}/users`),
   createUser: (id: number, data: { username: string; password: string; real_name: string }) =>
     http.post<MerchantUser>(`/admin/merchants/${id}/users`, data),

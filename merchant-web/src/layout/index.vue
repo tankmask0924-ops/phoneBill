@@ -2,6 +2,7 @@
 import { computed, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { changePassword } from '@/api/auth'
+import AnnouncementPopup from '@/components/AnnouncementPopup.vue'
 import ChangePasswordDialog from '@/components/ChangePasswordDialog.vue'
 import { useAuthStore } from '@/stores/auth'
 import { useMeStore } from '@/stores/me'
@@ -43,4 +44,5 @@ function logout() {
     @change-password="passwordDialog = true"
   />
   <ChangePasswordDialog v-model="passwordDialog" :submit="changePassword" @changed="auth.setToken" />
+  <AnnouncementPopup />
 </template>

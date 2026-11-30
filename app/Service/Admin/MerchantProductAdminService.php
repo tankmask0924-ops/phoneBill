@@ -18,8 +18,10 @@ use App\Dao\MerchantProductPriceDao;
 use App\Dao\ProductDao;
 use App\Enum\Operator;
 use App\Model\AdminUser;
+use App\Model\MerchantPriceLog;
 use App\Model\MerchantProduct;
 use App\Service\AbstractService;
+use App\Service\Merchant\MerchantPriceLogService;
 use App\Service\Merchant\MerchantPriceService;
 use Hyperf\DbConnection\Db;
 use Hyperf\Di\Annotation\Inject;
@@ -30,7 +32,8 @@ use Hyperf\HttpMessage\Exception\HttpException;
  *
  * - 商户必须先开通商品才能下单；价格按「商户 + 商品 + 运营商」设置，没设价格的运营商不能下单；
  * - 开通时前端用商品的默认售价带出初始价格；价格低于成本只提醒、不拦截；
- * - 不卖给这个商户了就关闭（status = disabled），不删记录。
+ * - 不卖给这个商户了就关闭（status = disabled），不删记录；
+ * - 价格每变一次记调价记录（MerchantPriceLogService），定时调价见 MerchantPricePlanAdminService。
  */
 class MerchantProductAdminService extends AbstractService
 {
@@ -58,6 +61,9 @@ class MerchantProductAdminService extends AbstractService
 
     #[Inject]
     protected MerchantPriceService $priceService;
+
+    #[Inject]
+    protected MerchantPriceLogService $priceLogService;
 
     /**
      * 商户已开通（含已关闭）的商品。
@@ -117,7 +123,10 @@ class MerchantProductAdminService extends AbstractService
         $prices = $this->validatePrices($data['prices'] ?? [], $product['operators']);
 
         $result = Db::transaction(function () use ($operator, $merchantId, $productId, $existing, $status, $prices, $ip) {
+            // 锁住开通记录再读原价，和同时执行的定时调价排队
+            $existing = $existing ? $this->merchantProductDao->lockFor($merchantId, $productId) : null;
             $before = $existing ? $this->formatMany([$existing])[0] : null;
+            $oldPrices = $existing ? ($this->priceDao->pricesFor([$existing->id])[$existing->id] ?? []) : [];
             if ($existing) {
                 $this->merchantProductDao->update($existing->id, ['status' => $status]);
                 $row = $this->merchantProductDao->findFor($merchantId, $productId);
@@ -125,6 +134,7 @@ class MerchantProductAdminService extends AbstractService
                 $row = $this->merchantProductDao->create(['merchant_id' => $merchantId, 'product_id' => $productId, 'status' => $status]);
             }
             $this->priceDao->replaceFor($row->id, $prices);
+            $this->priceLogService->record($merchantId, $productId, $oldPrices, $prices, MerchantPriceLog::SOURCE_MANUAL, $operator->id);
             $after = $this->formatMany([$row])[0];
             $this->operationLogDao->record(
                 $operator->id,

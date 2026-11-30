@@ -99,6 +99,12 @@ const router = createRouter({
           meta: { title: '商户' },
         },
         {
+          path: 'merchant/announcements',
+          name: 'announcements',
+          component: () => import('@/views/merchant/AnnouncementListView.vue'),
+          meta: { title: '公告' },
+        },
+        {
           path: 'merchant/balance-logs',
           name: 'balance-logs',
           component: () => import('@/views/merchant/BalanceLogView.vue'),

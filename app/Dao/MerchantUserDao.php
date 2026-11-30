@@ -65,4 +65,19 @@ class MerchantUserDao extends AbstractDao
             ->pluck('mobile')
             ->all();
     }
+
+    /**
+     * 这些商户没删除的后台账号（看公告已读情况用）。
+     *
+     * @param list<int> $merchantIds
+     * @return list<MerchantUser>
+     */
+    public function forMerchants(array $merchantIds): array
+    {
+        if ($merchantIds === []) {
+            return [];
+        }
+
+        return $this->newQuery()->whereIn('merchant_id', $merchantIds)->orderBy('id')->get(['id', 'merchant_id', 'username', 'real_name', 'status'])->all();
+    }
 }

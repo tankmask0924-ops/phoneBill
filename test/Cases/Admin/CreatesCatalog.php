@@ -12,10 +12,14 @@ declare(strict_types=1);
 
 namespace HyperfTest\Cases\Admin;
 
+use App\Model\AnnouncementRead;
 use App\Model\ChannelMaintenance;
 use App\Model\Merchant;
 use App\Model\MerchantBalanceLog;
 use App\Model\MerchantDailyStatement;
+use App\Model\MerchantPriceLog;
+use App\Model\MerchantPricePlan;
+use App\Model\MerchantPricePlanItem;
 use App\Model\MerchantProduct;
 use App\Model\MerchantProductPrice;
 use App\Model\MerchantUser;
@@ -78,6 +82,10 @@ trait CreatesCatalog
         MerchantProduct::destroy($merchantProductIds);
         MerchantBalanceLog::whereIn('merchant_id', $this->merchantIds)->delete();
         MerchantDailyStatement::whereIn('merchant_id', $this->merchantIds)->delete();
+        MerchantPriceLog::whereIn('merchant_id', $this->merchantIds)->delete();
+        MerchantPricePlanItem::whereIn('plan_id', MerchantPricePlan::whereIn('merchant_id', $this->merchantIds)->pluck('id')->all())->delete();
+        MerchantPricePlan::whereIn('merchant_id', $this->merchantIds)->delete();
+        AnnouncementRead::whereIn('merchant_id', $this->merchantIds)->delete();
         SecurityLog::where('portal', SecurityLog::PORTAL_MERCHANT)->whereIn('merchant_id', $this->merchantIds)->delete();
         MerchantUser::withTrashed()->whereIn('merchant_id', $this->merchantIds)->forceDelete();
         Merchant::withTrashed()->whereIn('id', $this->merchantIds)->forceDelete();

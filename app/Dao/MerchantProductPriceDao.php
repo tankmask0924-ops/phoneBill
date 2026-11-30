@@ -50,6 +50,17 @@ class MerchantProductPriceDao extends AbstractDao
     }
 
     /**
+     * 只改一个运营商的价格，没有就新建（定时调价用）。
+     */
+    public function setPrice(int $merchantProductId, string $operator, string $price): void
+    {
+        $updated = $this->newQuery()->where('merchant_product_id', $merchantProductId)->where('operator', $operator)->update(['price' => $price]);
+        if ($updated === 0 && $this->priceFor($merchantProductId, $operator) === null) {
+            $this->create(['merchant_product_id' => $merchantProductId, 'operator' => $operator, 'price' => $price]);
+        }
+    }
+
+    /**
      * @param list<int> $merchantProductIds
      */
     public function deleteFor(array $merchantProductIds): void

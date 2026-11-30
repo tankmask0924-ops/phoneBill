@@ -240,10 +240,19 @@ class MerchantPortalTest extends HttpTestCase
             $this->assertSame([$product->code], array_column($body['products'], 'product_code'), '只看到自己开通的');
             $this->assertNotContains($notMine->code, array_column($body['products'], 'product_code'));
             $this->assertNull($body['products'][0]['category_remark'], '没有分类时备注为空');
+            $this->assertNull($body['products'][0]['mobile_limit'], '没有分类时没有号码限制');
             $this->assertSame(
-                [['operator' => 'cmcc', 'price' => '99.50', 'discount' => '99.50', 'order_count' => 11, 'success_rate' => '81.81', 'avg_duration' => 11]],
+                [['operator' => 'cmcc', 'price' => '99.50', 'discount' => '99.50', 'upcoming' => null, 'order_count' => 11, 'success_rate' => '81.81', 'avg_duration' => 11]],
                 $body['products'][0]['operators']
             );
+
+            // 分类的号码限制带给商户看
+            $category = $this->createCategory();
+            $category->update(['mobile_limit_days' => 1, 'mobile_limit_orders' => 3, 'mobile_limit_processing' => 1, 'remark' => '只支持正常状态的号码']);
+            Product::where('id', $product->id)->update(['category_id' => $category->id]);
+            $limited = $this->body($this->jsonRequest('GET', '/merchant/products', $token))['products'][0];
+            $this->assertSame(['days' => 1, 'orders' => 3, 'processing' => 1], $limited['mobile_limit']);
+            $this->assertSame('只支持正常状态的号码', $limited['category_remark']);
         } finally {
             ProductDailyStat::where('product_id', $product->id)->delete();
         }

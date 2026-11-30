@@ -27,6 +27,8 @@ use App\Service\AbstractService;
 use App\Service\FiltersByDateRange;
 use App\Service\FiltersByMobiles;
 use App\Service\Merchant\MerchantCatalogService;
+use App\Service\Merchant\MerchantPriceLogService;
+use App\Service\Merchant\MerchantPricePlanService;
 use App\Service\Order\OrderService;
 use App\Service\Product\ProductStatsService;
 use App\Support\Mobile;
@@ -88,6 +90,12 @@ class MerchantPortalService extends AbstractService
 
     #[Inject]
     protected ProductCategoryDao $categoryDao;
+
+    #[Inject]
+    protected MerchantPriceLogService $priceLogService;
+
+    #[Inject]
+    protected MerchantPricePlanService $pricePlanService;
 
     /**
      * @return array<string, mixed>
@@ -319,6 +327,29 @@ class MerchantPortalService extends AbstractService
     public function products(Merchant $merchant): array
     {
         return $this->catalogService->openedProductsWithStats($merchant);
+    }
+
+    /**
+     * 「可下单商品」的价格走势：已开通的商品某个运营商最近 N 天（默认 90）的调价，和待生效的定时调价。
+     *
+     * @param array<string, mixed> $query product_id / operator / days
+     * @return array{points: list<array{time: string, price: null|string}>, upcoming: null|array{price: string, effective_at: string}}
+     */
+    public function priceTrend(Merchant $merchant, array $query): array
+    {
+        $productId = is_numeric($query['product_id'] ?? null) ? (int) $query['product_id'] : 0;
+        if (! $this->catalogService->openedProductModels($merchant)->contains(static fn ($p) => $p->id === $productId)) {
+            throw new HttpException(404, '没有开通这个商品');
+        }
+        $operator = Operator::tryFrom((string) ($query['operator'] ?? ''));
+        if ($operator === null) {
+            throw new HttpException(422, '运营商不对');
+        }
+
+        return [
+            'points' => $this->priceLogService->trend($merchant->id, $productId, $operator->value, (int) ($query['days'] ?? 90)),
+            'upcoming' => $this->pricePlanService->upcoming($merchant->id)[$productId][$operator->value] ?? null,
+        ];
     }
 
     /**

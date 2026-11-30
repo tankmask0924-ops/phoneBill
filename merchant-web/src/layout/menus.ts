@@ -1,4 +1,4 @@
-import { CreditCard, Document, Download, Goods, HomeFilled, Money, Tickets, Upload, User, Wallet } from '@element-plus/icons-vue'
+import { Bell, CreditCard, Document, Download, Goods, HomeFilled, Money, Tickets, Upload, User, Wallet } from '@element-plus/icons-vue'
 import type { MenuItem } from '@/types'
 
 export const menus: MenuItem[] = [
@@ -11,5 +11,6 @@ export const menus: MenuItem[] = [
   { path: '/exports', title: '导出列表', icon: Download },
   { path: '/funding', title: '加款申请', icon: Wallet },
   { path: '/payer-accounts', title: '付款账号', icon: CreditCard },
+  { path: '/announcements', title: '公告', icon: Bell },
   { path: '/account', title: '账户', icon: User },
 ]

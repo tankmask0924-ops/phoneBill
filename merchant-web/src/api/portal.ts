@@ -109,9 +109,14 @@ export interface CatalogProduct {
   category_name: string | null
   /** 分类备注，页面上叫「商品说明」，没有时为 null */
   category_remark: string | null
+  /** 分类的号码限制，0 表示不限；没有分类时为 null */
+  mobile_limit: { days: number; orders: number; processing: number } | null
+  product_id: number
   operators: {
     operator: string
     price: string
+    /** 待生效的定时调价（最早的那次），没有为 null */
+    upcoming: UpcomingPrice | null
     /** 折扣 = 售价 / 面值 × 100（2 位小数），页面加 % 显示 */
     discount: string | null
     order_count: number
@@ -332,6 +337,34 @@ export const statementApi = {
   detail: (date: string) => http.get<StatementDetail>(`/merchant/statements/${date}`),
 }
 
+export interface UpcomingPrice {
+  price: string
+  /** YYYY-MM-DD HH:mm:ss */
+  effective_at: string
+}
+
+/** 价格走势：每次变价后的价格，按时间先后；价格被清掉（不卖这个运营商）时为 null */
+export interface PriceTrend {
+  points: { time: string; price: string | null }[]
+  upcoming: UpcomingPrice | null
+}
+
+/** 公告：App\Controller\Merchant\AnnouncementController */
+export interface Announcement {
+  id: number
+  title: string
+  /** 纯文本，保留换行 */
+  content: string
+  published_at: string | null
+}
+
+export const announcementApi = {
+  list: (params: Query) => http.get<Paged<Announcement & { read: boolean }>>('/merchant/announcements', params),
+  /** 这个账号还没读过的（要弹窗的），新的在前 */
+  unread: () => http.get<Announcement[]>('/merchant/announcements/unread'),
+  markRead: (id: number) => http.post<{ success: boolean }>(`/merchant/announcements/${id}/read`),
+}
+
 export const portalApi = {
   dashboard: () => http.get<Dashboard>('/merchant/dashboard'),
   /** mobile 可以是多个手机号（换行、空格、逗号分隔，最多 200 个） */
@@ -340,6 +373,8 @@ export const portalApi = {
   order: (id: number) => http.get<OrderDetail>(`/merchant/orders/${id}`),
   balanceLogs: (params: Query) => http.get<Paged<BalanceLog>>('/merchant/balance-logs', params),
   account: () => http.get<Account>('/merchant/account'),
+  priceTrend: (productId: number, operator: string, days = 90) =>
+    http.get<PriceTrend>('/merchant/products/price-trend', { product_id: productId, operator, days }),
   /** from / to 是统计的日期范围（近 7 天，不含今天） */
   products: () =>
     http.get<{ from: string; to: string; products: CatalogProduct[]; categories: { id: number; name: string }[] }>(

@@ -53,6 +53,25 @@ class ProductCategoryDao extends AbstractDao
     }
 
     /**
+     * 号码限制（商户后台「可下单商品」展示用）。
+     *
+     * @param list<int> $ids
+     * @return array<int, array{days: int, orders: int, processing: int}> id =>
+     */
+    public function mobileLimitsFor(array $ids): array
+    {
+        if ($ids === []) {
+            return [];
+        }
+        $result = [];
+        foreach ($this->newQuery()->whereIn('id', $ids)->get(['id', 'mobile_limit_days', 'mobile_limit_orders', 'mobile_limit_processing']) as $c) {
+            $result[$c->id] = ['days' => $c->mobile_limit_days, 'orders' => $c->mobile_limit_orders, 'processing' => $c->mobile_limit_processing];
+        }
+
+        return $result;
+    }
+
+    /**
      * @param list<int> $ids
      * @return array<int, string> id => 名称
      */

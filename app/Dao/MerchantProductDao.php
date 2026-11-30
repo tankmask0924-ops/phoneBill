@@ -24,6 +24,15 @@ class MerchantProductDao extends AbstractDao
     }
 
     /**
+     * 在事务里锁住开通记录，改价时用，手动改价和定时调价同时到达时排队。
+     */
+    public function lockFor(int $merchantId, int $productId): ?MerchantProduct
+    {
+        /* @var null|MerchantProduct */
+        return $this->newQuery()->where('merchant_id', $merchantId)->where('product_id', $productId)->lockForUpdate()->first();
+    }
+
+    /**
      * 开通着这个平台商品的商户数（不含已关闭的）。
      */
     public function countActiveForProduct(int $productId): int
