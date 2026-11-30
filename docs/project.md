@@ -502,6 +502,7 @@ app/Supplier/
     ├── KasushouDriver.php        # 卡速售 2.0 话费 API（docs/卡速售2.0API接口文档.md）
     ├── ZhijieyiDriver.php        # 智界奕话费 API（docs/智界奕.md）
     ├── YixinyouDriver.php        # 易信友话费 API（docs/易信友.md）
+    ├── PhoneBillDriver.php       # 另一套本系统的商户开放接口（docs/api.md）
     └── XxxDriver.php             # 每家供应商一个
 ```
 
@@ -729,6 +730,17 @@ app/Supplier/
 - 字段对应：`ord` = 提交单号 `attempt_no`，`mob` = 手机号，`amt` = 面值，`tim` = 当前北京时间 `YYYYMMDDHHMMSS`，`yysid` = 供应商商品编码（运营商编号，没指定填 `0`），`hmlx` 固定 `0`，`ref=1` 要 JSON（也认竖线格式）。上游不返回它的订单号，查单和回调按 `ord` 对应。
 - 签名：按字段顺序直接拼接再拼 key，MD5 大写——下单 `usr+ord+mob+amt+tim+key`、查单 `usr+ord+key`、余额 `usr+key`、回调 `ord+state+key`。回调 GET，验签通过回 `ok`（上游不看返回、验签失败也不重发）。
 - 结果判定：下单 `code=0` 受理；`-2` 命令已发送、`11` 流水号重复按处理中等查单；其他 code 判失败换下一家；没拿到返回立即转异常并标为人工处理单（见 2.5）。查单 `1` / 回调 `state=1` 成功，查单 `2` / 回调 `state=2` 失败，其他处理中；查单 `3` 无此订单只记录（标记查无此单）。
+
+### 7.20 本系统（驱动 `phonebill`）
+
+上游是另一套本系统（phoneBill）：我们在它那边是商户，走它的商户开放接口，文档就是本项目的 `docs/api.md`。下单、查单、余额、商品列表、结果通知都接。2026-11-30 接入。
+
+- 接口参数：平台域名（不含 `/open/v1`）、AppKey、AppSecret（在上游的商户后台「账户」里看 / 重置）；服务器出口 IP 要加到上游的 IP 白名单（上游配了白名单时）。回调地址自动生成，每单随下单传 `notify_url`（见 4.2）。
+- 字段对应：`merchant_order_no` = 提交单号 `attempt_no`，`product_code` = 供应商商品编码（上游的商品编码，可从商品列表里选），`mobile` = 手机号；上游 `order_no` 存为供应商订单号；查单按 `merchant_order_no`。
+- 签名：和上游同一套（`App\Security\OpenApiSigner`）——公共参数 `app_key`、秒级 `timestamp`、`nonce`，去掉 `sign` 和空值按名升序拼 `k=v&...`，AppSecret 做 HMAC-SHA256 小写十六进制；下单 POST JSON，查单、余额、商品 GET。
+- 结果判定：下单 `code=OK` 按 `data.status`；其他 code（文档 2.3 写明都是没建单、没扣款）判失败换下一家；HTTP 不是 200、返回无法解析或没有 `code`（结果未知）立即转异常并标为人工处理单（见 2.5）。查单 / 通知 `status` `success` 成功、`failed` 失败（上游已退款）、`processing` 处理中（上游的异常、超时、人工处理中的单对商户都显示 processing）；查单 `ORDER_NOT_FOUND`（文档写明是没建成）：提交不满 2 分钟只记录，满 2 分钟判失败——处理中的换下一家，超时的直接失败退款，人工处理单照 2.5 只记录。
+- 结果通知：POST JSON，验签、核对 `app_key`、`timestamp` 和服务器相差不超过 300 秒，不通过回 `fail`（HTTP 400，上游 1、5、15、30、60 分钟后重试）；通过回 `success`。上游人工补发的 `processing` 照常应答、不改订单。上游成功后又冲正（再通知 `failed`）不自动改订单，记 error 日志，人工核对后冲正（和其他供应商一样）。
+- 上游商品列表：取 `data`；`prices` 的运营商就是商品支持的运营商；只有一个运营商时进价就是它的价格，多个时进价取最高的，各运营商价格写进补充说明；接口只返回在售商品。
 
 ## 8. 权限
 
