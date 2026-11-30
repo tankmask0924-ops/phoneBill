@@ -282,7 +282,7 @@ export interface BatchResult {
   available_balance: string | null
 }
 
-/** 批量下单：App\Controller\Merchant\BatchOrderController，一批最多 200 个号码 */
+/** 批量下单：App\Controller\Merchant\BatchOrderController，一批最多 500 个号码 */
 export const batchOrderApi = {
   preview: (productCode: string, mobiles: string[]) =>
     http.post<BatchPreview>('/merchant/batch-orders/preview', { product_code: productCode, mobiles }),

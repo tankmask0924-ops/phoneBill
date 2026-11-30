@@ -18,6 +18,7 @@ use App\Model\Order;
 use App\Model\Product;
 use App\Model\SecurityLog;
 use App\Model\SystemSetting;
+use App\Service\MerchantPortal\MerchantBatchOrderService;
 use App\Service\Order\OrderDispatcher;
 use App\Service\Setting\OrderSettingService;
 use Hyperf\Context\ApplicationContext;
@@ -161,8 +162,9 @@ class MerchantBatchOrderTest extends HttpTestCase
         $this->assertSame(422, $this->jsonRequest('POST', '/merchant/batch-orders', $token, ['batch_no' => 'x-1'] + $batch)->getStatusCode(), '批次号格式不对');
         $this->assertSame(422, $this->jsonRequest('POST', '/merchant/batch-orders', $token, ['mobiles' => ['', ' ']] + $batch)->getStatusCode(), '没有号码');
         $this->assertSame(422, $this->jsonRequest('POST', '/merchant/batch-orders/preview', $token, ['product_code' => ''] + $batch)->getStatusCode(), '没选商品');
-        $tooMany = array_map(static fn (int $i) => '1380000' . sprintf('%04d', $i), range(1, 201));
-        $this->assertSame(422, $this->jsonRequest('POST', '/merchant/batch-orders/preview', $token, ['mobiles' => $tooMany] + $batch)->getStatusCode(), '超过 200 个');
+        $tooMany = array_map(static fn (int $i) => '1380000' . sprintf('%04d', $i), range(1, MerchantBatchOrderService::MAX_MOBILES + 1));
+        $this->assertSame(500, MerchantBatchOrderService::MAX_MOBILES);
+        $this->assertSame(422, $this->jsonRequest('POST', '/merchant/batch-orders/preview', $token, ['mobiles' => $tooMany] + $batch)->getStatusCode(), '超过 500 个');
         $this->assertSame(401, $this->jsonRequest('POST', '/merchant/batch-orders', null, $batch)->getStatusCode());
 
         // 商户停用后还能登录看数据，但不能下单

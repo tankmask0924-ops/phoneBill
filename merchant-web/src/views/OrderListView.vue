@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import StatusTag from '@/components/StatusTag.vue'
-import { Download } from '@element-plus/icons-vue'
+import { ElMessage } from 'element-plus'
+import { ArrowDown, DocumentCopy, Download } from '@element-plus/icons-vue'
+import { writeClipboard } from '@/utils/clipboard'
 import { formatDuration, recentDays } from '@/utils/date'
 import { cleanParams, submitExport } from '@/utils/export'
 import { usePagedList } from '@/utils/paged'
@@ -69,6 +71,36 @@ async function openDetail(row: Order) {
   detail.value = await portalApi.order(row.id)
 }
 
+// ---- 列表勾选、复制（和管理端一样） ----
+const selected = ref<Order[]>([])
+
+type CopyField = 'order_no' | 'merchant_order_no' | 'mobile'
+const copyLabels: Record<CopyField, string> = { order_no: '平台订单号', merchant_order_no: '商户订单号', mobile: '手机号' }
+
+/** 勾选的订单按列表顺序取某一项，每行一个复制出去 */
+async function copySelected(field: CopyField) {
+  const text = rows.value
+    .filter((row) => selected.value.includes(row))
+    .map((row) => row[field])
+    .join('\n')
+  try {
+    await writeClipboard(text)
+    ElMessage.success(`已复制 ${selected.value.length} 个${copyLabels[field]}`)
+  } catch {
+    ElMessage.warning('复制失败，请手动选中复制')
+  }
+}
+
+/** 详情里复制这笔订单的手机号 */
+async function copyMobile() {
+  try {
+    await writeClipboard(detail.value!.mobile)
+    ElMessage.success(`已复制手机号 ${detail.value!.mobile}`)
+  } catch {
+    ElMessage.warning('复制失败，请手动选中复制')
+  }
+}
+
 const options = ref<OrderFilterOptions>({ provinces: [], face_values: [], categories: [] })
 
 onMounted(async () => {
@@ -131,6 +163,16 @@ onMounted(async () => {
       <el-form-item>
         <el-button type="primary" native-type="submit">查询</el-button>
         <el-button :icon="Download" :loading="exporting" @click="exportOrders">导出</el-button>
+        <el-dropdown trigger="click" :disabled="selected.length === 0" class="copy-dropdown" @command="copySelected">
+          <el-button :icon="DocumentCopy" :disabled="selected.length === 0">
+            复制{{ selected.length ? `（${selected.length}）` : '' }}<el-icon class="el-icon--right"><ArrowDown /></el-icon>
+          </el-button>
+          <template #dropdown>
+            <el-dropdown-menu>
+              <el-dropdown-item v-for="(label, field) in copyLabels" :key="field" :command="field">{{ label }}</el-dropdown-item>
+            </el-dropdown-menu>
+          </template>
+        </el-dropdown>
       </el-form-item>
     </el-form>
 
@@ -157,7 +199,8 @@ onMounted(async () => {
       </div>
     </div>
 
-    <el-table v-loading="loading" :data="rows" border>
+    <el-table v-loading="loading" :data="rows" border @selection-change="(items: Order[]) => (selected = items)">
+      <el-table-column type="selection" width="44" fixed="left" />
       <el-table-column prop="order_no" label="平台订单号" width="210" />
       <el-table-column prop="merchant_order_no" label="商户订单号" min-width="160" />
       <el-table-column prop="product_name" label="商品" min-width="110" />
@@ -211,7 +254,9 @@ onMounted(async () => {
           <el-descriptions-item label="商户订单号">{{ detail.merchant_order_no }}</el-descriptions-item>
           <el-descriptions-item label="商品">{{ detail.product_name }}（{{ detail.product_code }}）</el-descriptions-item>
           <el-descriptions-item label="号码">
-            {{ detail.mobile }} {{ labelOf(operatorLabels, detail.operator) }} {{ detail.province }}
+            {{ detail.mobile }}
+            <el-button link type="primary" :icon="DocumentCopy" class="copy-mobile" @click="copyMobile">复制</el-button>
+            {{ labelOf(operatorLabels, detail.operator) }} {{ detail.province }}
           </el-descriptions-item>
           <el-descriptions-item label="面值">{{ detail.face_value }} 元</el-descriptions-item>
           <el-descriptions-item label="扣款">{{ detail.amount }} 元</el-descriptions-item>
@@ -276,6 +321,15 @@ onMounted(async () => {
 .muted {
   color: #909399;
   font-size: 12px;
+}
+
+.copy-mobile {
+  margin: 0 6px 0 2px;
+  vertical-align: baseline;
+}
+
+.copy-dropdown {
+  margin: 0 12px;
 }
 
 h4 {

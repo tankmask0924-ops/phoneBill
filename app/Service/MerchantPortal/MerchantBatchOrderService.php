@@ -35,8 +35,11 @@ use Hyperf\Logger\LoggerFactory;
  */
 class MerchantBatchOrderService extends AbstractService
 {
-    /** 一批最多的号码数：提交是同步逐个下单，太多会超时 */
-    public const MAX_MOBILES = 200;
+    /**
+     * 一批最多的号码数：提交是同步逐个下单（只建单扣款，提交上游走队列），前端和 nginx 等 120 秒；
+     * 超时了同一批次号重复提交也不会重复下单。2026-11-30 从 200 调到 500。
+     */
+    public const MAX_MOBILES = 500;
 
     #[Inject]
     protected OrderService $orderService;

@@ -6,7 +6,7 @@ import { useRouter } from 'vue-router'
 import { type BatchPreview, type BatchResult, type CatalogProduct, batchOrderApi, portalApi } from '@/api/portal'
 import { labelOf, operatorLabels, orderStatusLabels } from '@/utils/labels'
 
-const MAX_MOBILES = 200
+const MAX_MOBILES = 500
 
 const router = useRouter()
 
