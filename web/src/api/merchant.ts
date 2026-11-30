@@ -4,7 +4,7 @@ import { downloadCsv, http } from './http'
 
 type Query = Record<string, unknown>
 
-/** 定时调价：App\Controller\Admin\MerchantPriceController */
+/** 商品调价（到点生效的调价计划）：App\Controller\Admin\MerchantPriceController */
 export interface PricePlanItem {
   product_id: number
   product_code: string | null
@@ -36,7 +36,7 @@ export interface PricePlan {
   items: PricePlanItem[]
 }
 
-/** 调价记录：后台手动改价、定时调价，每个变了的运营商一条 */
+/** 调价记录：后台手动改价、商品调价，每个变了的运营商一条 */
 export interface PriceLog {
   id: number
   product_id: number
@@ -46,7 +46,7 @@ export interface PriceLog {
   old_price: string | null
   /** 价格被清掉时为 null */
   new_price: string | null
-  /** initial 上线时的价格 / manual 手动改价 / schedule 定时调价 */
+  /** initial 上线时的价格 / manual 手动改价 / schedule 商品调价 */
   source: string
   plan_id: number | null
   admin_name: string | null
@@ -109,6 +109,9 @@ export interface MerchantProduct {
   product_name: string | null
   product_status: string | null
   face_value: number | null
+  /** 商品分类，老商品可能没有 */
+  category_id: number | null
+  category_name: string | null
   /** 商品覆盖的运营商 */
   operators: OperatorCode[]
   default_prices: Partial<Record<OperatorCode, string>>

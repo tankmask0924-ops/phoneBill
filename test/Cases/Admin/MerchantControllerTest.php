@@ -212,6 +212,12 @@ class MerchantControllerTest extends HttpTestCase
 
         $list = $this->body($this->jsonRequest('GET', "/admin/merchants/{$merchant->id}/products", $token));
         $this->assertSame([$product->id], array_column($list, 'product_id'));
+        $this->assertSame([null, null], [$list[0]['category_id'], $list[0]['category_name']], '没分类的老商品');
+        // 带上商品分类，商品调价时按分类筛选用
+        $category = $this->createCategory();
+        $product->update(['category_id' => $category->id]);
+        $list = $this->body($this->jsonRequest('GET', "/admin/merchants/{$merchant->id}/products", $token));
+        $this->assertSame([$category->id, $category->name], [$list[0]['category_id'], $list[0]['category_name']]);
 
         $this->assertSame(422, $this->jsonRequest('PUT', "/admin/merchants/{$merchant->id}/products/{$product->id}", $token, [
             'prices' => ['cucc' => '99'],

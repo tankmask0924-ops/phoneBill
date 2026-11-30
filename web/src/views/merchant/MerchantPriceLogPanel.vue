@@ -3,10 +3,10 @@ import { ref, watch } from 'vue'
 import { merchantApi, type MerchantProduct, type PriceLog } from '@/api/merchant'
 import { labelOf, operatorLabels, toOptions } from '@/utils/labels'
 
-/** 商户「商品与价格」抽屉里的「调价记录」：手动改价、定时调价，每个变了的运营商一条，新的在前 */
+/** 商户「商品与价格」抽屉里的「调价记录」：手动改价、商品调价，每个变了的运营商一条，新的在前 */
 const props = defineProps<{ merchantId: number; products: MerchantProduct[] }>()
 
-const sourceLabels: Record<string, string> = { initial: '上线时的价格', manual: '手动改价', schedule: '定时调价' }
+const sourceLabels: Record<string, string> = { initial: '上线时的价格', manual: '手动改价', schedule: '商品调价' }
 
 const logs = ref<PriceLog[]>([])
 const total = ref(0)

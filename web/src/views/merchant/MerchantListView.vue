@@ -259,9 +259,9 @@ const productsLoading = ref(false)
  */
 type DraftRow = MerchantProduct & { draft: Partial<Record<OperatorCode, string>> }
 const productRows = ref<DraftRow[]>([])
-/** 抽屉里的页签：商品与价格 / 定时调价 / 调价记录 */
+/** 抽屉里的页签：商品与价格 / 商品调价 / 调价记录 */
 const drawerTab = ref<'prices' | 'plans' | 'logs'>('prices')
-/** 已开通（含已关闭）的商品，定时调价、调价记录筛选用 */
+/** 已开通（含已关闭）的商品，商品调价、调价记录筛选用 */
 const openedProducts = computed(() => productRows.value.filter((p) => p.status !== 'none'))
 const priceLogPanel = ref<InstanceType<typeof MerchantPriceLogPanel>>()
 
@@ -336,6 +336,9 @@ function unopenedRow(merchantId: number, p: AvailableProduct): DraftRow {
     product_name: p.name,
     product_status: 'active',
     face_value: p.face_value,
+    // 还没开通的商品不参与商品调价，用不到分类
+    category_id: null,
+    category_name: null,
     operators: p.operators,
     default_prices: p.prices,
     prices: {},
@@ -701,7 +704,7 @@ onMounted(async () => {
   <el-drawer v-model="productsVisible" :title="`商品与价格 - ${productsTarget?.name ?? ''}`" size="80%">
     <el-tabs v-model="drawerTab" type="card">
       <el-tab-pane name="prices" label="商品与价格" />
-      <el-tab-pane name="plans" label="定时调价" />
+      <el-tab-pane name="plans" label="商品调价" />
       <el-tab-pane name="logs" label="调价记录" />
     </el-tabs>
     <template v-if="productsTarget && drawerTab === 'plans'">

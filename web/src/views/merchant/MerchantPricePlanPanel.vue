@@ -7,7 +7,7 @@ import type { OperatorCode } from '@/api/product'
 import { labelOf, operatorLabels } from '@/utils/labels'
 
 /**
- * 商户「商品与价格」抽屉里的「定时调价」：给这个商户的多个商品 / 运营商一起定一个生效时间调价，
+ * 商户「商品与价格」抽屉里的「商品调价」（以前叫「定时调价」）：给这个商户的多个商品 / 运营商一起定一个生效时间调价，
  * 到点后一分钟内自动生效（MerchantPricePlanCrontab）。待生效的可以取消。
  */
 const props = defineProps<{ merchantId: number; products: MerchantProduct[]; canPrice: boolean }>()
@@ -51,7 +51,7 @@ watch(
 
 async function cancel(plan: PricePlan) {
   try {
-    await ElMessageBox.confirm(`取消 ${plan.effective_at} 生效的调价（${plan.items.length} 项）吗？`, '取消定时调价', { type: 'warning' })
+    await ElMessageBox.confirm(`取消 ${plan.effective_at} 生效的调价（${plan.items.length} 项）吗？`, '取消商品调价', { type: 'warning' })
   } catch {
     return
   }
@@ -75,6 +75,8 @@ interface DraftItem {
   product_name: string | null
   product_code: string | null
   face_value: number | null
+  /** 商品分类，没分类的为 null */
+  category_id: number | null
   operator: OperatorCode
   current: string | null
   price: string
@@ -85,14 +87,34 @@ const saving = ref(false)
 const form = reactive({ effective_at: '', remark: '' })
 const draftItems = ref<DraftItem[]>([])
 const keyword = ref('')
+/** 按商品分类筛选：'' 全部分类，0 未分类，其他是分类 id */
+const categoryFilter = ref<number | ''>('')
 const selected = ref<DraftItem[]>([])
 const delta = ref<number | undefined>()
 
+/** 这个商户已开通商品的分类（下拉选项），按名称排；有没分类的商品时最后加一个「未分类」 */
+const categoryOptions = computed(() => {
+  const names = new Map<number, string>()
+  let uncategorized = false
+  for (const p of props.products) {
+    if (p.category_id === null) {
+      uncategorized = true
+    } else {
+      names.set(p.category_id, p.category_name ?? `#${p.category_id}`)
+    }
+  }
+  const options = [...names].map(([value, label]) => ({ value, label })).sort((a, b) => a.label.localeCompare(b.label, 'zh-CN'))
+  return uncategorized ? [...options, { value: 0, label: '未分类' }] : options
+})
+
 const visibleDraft = computed(() => {
   const k = keyword.value.trim().toLowerCase()
-  return k === ''
-    ? draftItems.value
-    : draftItems.value.filter((i) => (i.product_name ?? '').toLowerCase().includes(k) || (i.product_code ?? '').toLowerCase().includes(k))
+  const category = categoryFilter.value
+  return draftItems.value.filter(
+    (i) =>
+      (category === '' || (i.category_id ?? 0) === category) &&
+      (k === '' || (i.product_name ?? '').toLowerCase().includes(k) || (i.product_code ?? '').toLowerCase().includes(k)),
+  )
 })
 const filledCount = computed(() => draftItems.value.filter((i) => i.price.trim() !== '').length)
 
@@ -104,6 +126,7 @@ function openCreate() {
       product_name: p.product_name,
       product_code: p.product_code,
       face_value: p.face_value,
+      category_id: p.category_id,
       operator: op,
       current: p.prices[op] ?? null,
       price: '',
@@ -112,6 +135,7 @@ function openCreate() {
   form.effective_at = ''
   form.remark = ''
   keyword.value = ''
+  categoryFilter.value = ''
   delta.value = undefined
   dialogVisible.value = true
 }
@@ -183,10 +207,10 @@ async function save() {
       <el-radio-button value="cancelled">已取消</el-radio-button>
     </el-radio-group>
     <span class="muted">到生效时间后一分钟内自动改价，只影响之后的订单；改价记在「调价记录」里，商户在「可下单商品」能看到即将生效的价格。</span>
-    <el-button v-if="canPrice" type="primary" :icon="Plus" :disabled="products.length === 0" @click="openCreate">新建定时调价</el-button>
+    <el-button v-if="canPrice" type="primary" :icon="Plus" :disabled="products.length === 0" @click="openCreate">新建商品调价</el-button>
   </div>
 
-  <el-table v-loading="loading" :data="plans" border row-key="id" empty-text="还没有定时调价">
+  <el-table v-loading="loading" :data="plans" border row-key="id" empty-text="还没有商品调价">
     <el-table-column type="expand">
       <template #default="{ row }">
         <el-table :data="row.items" size="small" border class="items">
@@ -250,7 +274,7 @@ async function save() {
   </el-table>
   <el-pagination v-model:current-page="page" class="pagination" layout="total, prev, pager, next" :page-size="20" :total="total" @current-change="load" />
 
-  <el-dialog v-model="dialogVisible" title="新建定时调价" width="900px" append-to-body>
+  <el-dialog v-model="dialogVisible" title="新建商品调价" width="900px" append-to-body>
     <el-form label-width="80px">
       <el-form-item label="生效时间" required>
         <el-date-picker
@@ -269,7 +293,10 @@ async function save() {
       </el-form-item>
     </el-form>
     <div class="draft-toolbar">
-      <el-input v-model="keyword" placeholder="按商品名称 / 编码筛选" clearable style="width: 220px" />
+      <el-select v-model="categoryFilter" placeholder="全部分类" clearable filterable style="width: 150px">
+        <el-option v-for="c in categoryOptions" :key="c.value" :label="c.label" :value="c.value" />
+      </el-select>
+      <el-input v-model="keyword" placeholder="按商品名称 / 编码筛选" clearable style="width: 200px" />
       <span class="muted">勾选的统一</span>
       <el-input-number v-model="delta" :step="0.1" :precision="2" controls-position="right" placeholder="±金额" style="width: 130px" />
       <span class="muted">元</span>
@@ -282,7 +309,7 @@ async function save() {
       size="small"
       max-height="420"
       row-key="key"
-      empty-text="这个商户还没有开通商品"
+      :empty-text="draftItems.length === 0 ? '这个商户还没有开通商品' : '没有符合筛选条件的商品'"
       @selection-change="(rows: DraftItem[]) => (selected = rows)"
     >
       <el-table-column type="selection" width="40" reserve-selection />

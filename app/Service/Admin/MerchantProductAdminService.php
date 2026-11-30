@@ -202,6 +202,9 @@ class MerchantProductAdminService extends AbstractService
                 'product_name' => $product['name'] ?? null,
                 'product_status' => $product['status'] ?? null,
                 'face_value' => $product['face_value'] ?? null,
+                // 商品分类（老商品可能没有），商品调价时按分类筛选用
+                'category_id' => $product['category_id'] ?? null,
+                'category_name' => $product['category_name'] ?? null,
                 'operators' => $product['operators'] ?? [],
                 'default_prices' => $product['prices'] ?? [],
                 'prices' => $myPrices,
