@@ -526,7 +526,7 @@ onMounted(async () => {
         </template>
       </el-table-column>
       <el-table-column prop="today_consumed" label="今日消费（元）" width="130" align="right" />
-      <el-table-column label="累计消费（元）" width="140" align="right">
+      <el-table-column label="累计消费（元）" width="170" align="right">
         <template #header>
           累计消费（元）
           <el-tooltip content="成功订单的售价合计，按下单时间算；历史部分每天 3 点结转" placement="top">
