@@ -28,8 +28,10 @@ use App\Supplier\Driver\ShangtengDriver;
 use App\Supplier\Driver\TurboDriver;
 use App\Supplier\Driver\XuanjieDriver;
 use App\Supplier\Driver\YbDriver;
+use App\Supplier\Driver\YingfengDriver;
 use App\Supplier\Driver\YingyetingDriver;
 use App\Supplier\Driver\YixinyouDriver;
+use App\Supplier\Driver\ZengzhiDriver;
 use App\Supplier\Driver\ZhijieyiDriver;
 use App\Supplier\Driver\ZhixinDriver;
 use App\Supplier\Driver\ZhongkongDriver;
@@ -71,6 +73,8 @@ class SupplierDriverRegistry
         ZhijieyiDriver::class,
         YixinyouDriver::class,
         PhoneBillDriver::class,
+        YingfengDriver::class,
+        ZengzhiDriver::class,
     ];
 
     public function __construct(private ContainerInterface $container)

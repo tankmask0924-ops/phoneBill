@@ -34,7 +34,7 @@ final class RechargeResult
         public readonly bool $notFound = false,
         /**
          * 上游明确失败，但这次提交此前已经记为成功时（成功后又撤销），把订单从成功转成异常、标为人工处理单，
-         * 而不是只记日志（OrderProcessService::applyResult）。只对明确失败的结果有意义，目前节点的「已取消」、卡速售的「取消交易 / 已退款」用。
+         * 而不是只记日志（OrderProcessService::applyResult）。只对明确失败的结果有意义，目前节点的「已取消」、卡速售的「取消交易 / 已退款」、盈蜂核销的「已退款」用。
          */
         public readonly bool $abnormalIfSucceeded = false,
     ) {
