@@ -172,7 +172,7 @@ export const orderApi = {
     http.post<OrderDetail>(`/admin/orders/${id}/resupply`, { supplier_product_id: supplierProductId, remark }),
   /** 等待处理订单重新提交可选的供应商商品（全部启用中的） */
   resubmitOptions: () => http.get<ResubmitSupplier[]>('/admin/orders/resubmit-options'),
-  /** 批量重新提交等待处理订单：都提交给同一个供应商商品，只能是同一面值的订单；failures 是没提交成的 */
+  /** 批量重新提交等待处理订单：都提交给同一个供应商商品，只能是同一面值的订单，备注选填；failures 是没提交成的 */
   batchResupply: (ids: number[], supplierProductId: number, remark: string) =>
     http.post<BatchNotifyResult>('/admin/orders/batch-resupply', { ids, supplier_product_id: supplierProductId, remark }),
 }

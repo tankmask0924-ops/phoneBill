@@ -532,8 +532,8 @@ async function submitResubmit() {
   const { supplier_product_id: spId, remark } = resubmitForm.value
   const product = resubmitProduct.value
   const check = resubmitCheck.value
-  if (!spId || !product || !check || !remark.trim()) {
-    ElMessage.warning('请选择供应商、运营商、商品，并填写备注')
+  if (!spId || !product || !check) {
+    ElMessage.warning('请选择供应商、运营商和商品')
     return
   }
   const count = resubmitOrders.value.length
@@ -1032,8 +1032,8 @@ onMounted(async () => {
           <li v-for="w in resubmitCheck.warnings" :key="w">{{ w }}</li>
         </ul>
       </el-form-item>
-      <el-form-item label="备注" required>
-        <el-input v-model="resubmitForm.remark" type="textarea" :rows="2" maxlength="200" placeholder="必填，如：上游补货了，换一家提交" />
+      <el-form-item label="备注">
+        <el-input v-model="resubmitForm.remark" type="textarea" :rows="2" maxlength="200" placeholder="选填，如：上游补货了，换一家提交" />
       </el-form-item>
     </el-form>
     <template #footer>

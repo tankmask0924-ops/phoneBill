@@ -410,7 +410,7 @@ class OrderAdminService extends AbstractService
     /**
      * 手动补单：异常、超时、等待处理订单重新提交给指定的供应商商品（同一笔订单，不重复扣款），提交在队列里异步进行。
      * 异常、超时订单只能选这笔订单现在能走的候选；等待处理订单可以选全部启用中的供应商商品（见 assertResubmittable()），
-     * 它的提交都已明确失败，没有要关掉的提交，再失败又会押单。
+     * 它的提交都已明确失败，没有要关掉的提交，备注选填，再失败又会押单。
      *
      * @return array<string, mixed>
      */
@@ -420,7 +420,8 @@ class OrderAdminService extends AbstractService
         if (! in_array($order->status, self::RESOLVABLE_STATUSES, true)) {
             throw new HttpException(422, '只有异常、超时、等待处理订单可以手动补单');
         }
-        $remark = $this->requiredString($remark, '备注', 200);
+        // 等待处理订单的提交都已明确失败，重新提交不用写备注；异常、超时的补单要写清楚上游核实的结果
+        $remark = $order->status === Order::STATUS_HELD ? $this->optionalRemark($remark) : $this->requiredString($remark, '备注', 200);
         $spId = is_numeric($supplierProductId) ? (int) $supplierProductId : 0;
         if ($order->status === Order::STATUS_HELD) {
             $this->assertResubmittable($order, $spId);
@@ -485,14 +486,14 @@ class OrderAdminService extends AbstractService
     }
 
     /**
-     * 批量重新提交等待处理订单：同一个供应商商品、同一条备注，逐笔处理，单笔失败（不是等待处理了、运营商不支持等）不影响其他的。
+     * 批量重新提交等待处理订单：同一个供应商商品、同一条备注（选填），逐笔处理，单笔失败（不是等待处理了、运营商不支持等）不影响其他的。
      * 选中的订单面值必须相同（同一个供应商商品给不同面值充值会充错金额）。
      *
      * @return array{total: int, succeeded: int, failures: list<array{id: int, order_no: null|string, message: string}>}
      */
     public function batchResupply(AdminUser $operator, mixed $ids, mixed $supplierProductId, mixed $remark, ?string $ip): array
     {
-        $remark = $this->requiredString($remark, '备注', 200);
+        $remark = $this->optionalRemark($remark);
         $ids = is_array($ids) ? array_values(array_unique(array_map('intval', array_filter($ids, 'is_numeric')))) : [];
         if ($ids === [] || count($ids) > self::MAX_BATCH_RESUPPLY) {
             throw new HttpException(422, '请选择订单，一次最多 ' . self::MAX_BATCH_RESUPPLY . ' 笔');
@@ -613,6 +614,19 @@ class OrderAdminService extends AbstractService
             'round' => $round,
             'remark' => $remark,
         ] + $money, $ip);
+    }
+
+    /**
+     * 选填的备注：没填为 null，填了最多 200 字。
+     */
+    private function optionalRemark(mixed $remark): ?string
+    {
+        $remark = trim(is_string($remark) || is_numeric($remark) ? (string) $remark : '');
+        if (mb_strlen($remark) > 200) {
+            throw new HttpException(422, '备注最多 200 个字');
+        }
+
+        return $remark === '' ? null : $remark;
     }
 
     /**

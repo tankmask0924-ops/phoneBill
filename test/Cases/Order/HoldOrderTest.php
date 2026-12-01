@@ -236,7 +236,7 @@ class HoldOrderTest extends HttpTestCase
         $done = $this->placeOrder($merchant, $product);
         Order::where('id', $done->id)->update(['status' => Order::STATUS_SUCCESS]);
         $target = $supplierProducts[1]->id;
-        $this->assertSame(422, $this->jsonRequest('POST', '/admin/orders/batch-resupply', $token, ['ids' => [$held[0]], 'supplier_product_id' => $target])->getStatusCode(), '必须写备注');
+        $this->assertSame(422, $this->jsonRequest('POST', '/admin/orders/batch-resupply', $token, ['ids' => [$held[0]], 'supplier_product_id' => $target, 'remark' => str_repeat('长', 201)])->getStatusCode(), '备注选填，但最多 200 字');
         $this->assertSame(422, $this->jsonRequest('POST', '/admin/orders/batch-resupply', $token, ['ids' => [$held[0]], 'remark' => 'x'])->getStatusCode(), '必须选供应商商品');
         // 面值不同的不能一起批量
         Order::where('id', $done->id)->update(['face_value' => 50]);
@@ -247,7 +247,8 @@ class HoldOrderTest extends HttpTestCase
         $this->assertSame(Order::STATUS_HELD, Order::find($held[0])->status, '整批被拒，一笔都没提交');
 
         $this->dispatcher->submits = [];
-        $result = $this->body($this->jsonRequest('POST', '/admin/orders/batch-resupply', $token, ['ids' => [$held[0], $held[1], $done->id], 'supplier_product_id' => $target, 'remark' => '批量重提']));
+        // 备注选填
+        $result = $this->body($this->jsonRequest('POST', '/admin/orders/batch-resupply', $token, ['ids' => [$held[0], $held[1], $done->id], 'supplier_product_id' => $target]));
         $this->assertSame([3, 2], [$result['total'], $result['succeeded']]);
         $this->assertSame([$done->id], array_column($result['failures'], 'id'));
         $this->assertSame([
@@ -267,7 +268,7 @@ class HoldOrderTest extends HttpTestCase
 
     public function testResubmitToAnySupplierProduct()
     {
-        [$merchant, $product] = $this->scenario(['failed']);
+        [$merchant, $product, , , [$supplierProduct]] = $this->scenario(['failed']);
         $token = $this->loginAs($this->createAdminWithPermissions(['order.view', 'order.manage']));
         $order = $this->placeOrder($merchant, $product);
         $this->process()->submit($order->id);
@@ -289,8 +290,8 @@ class HoldOrderTest extends HttpTestCase
         $this->assertSame(422, $this->jsonRequest('POST', "/admin/orders/{$order->id}/resupply", $token, ['supplier_product_id' => $ctccOnly->id, 'remark' => 'x'])->getStatusCode());
         $this->assertSame(422, $this->jsonRequest('POST', "/admin/orders/{$order->id}/resupply", $token, ['supplier_product_id' => $disabled->id, 'remark' => 'x'])->getStatusCode());
 
-        // 提交给没绑定的供应商商品：按它的成本记账
-        $this->jsonRequest('POST', "/admin/orders/{$order->id}/resupply", $token, ['supplier_product_id' => $unbound->id, 'remark' => '换没绑定的一家']);
+        // 提交给没绑定的供应商商品（备注选填）：按它的成本记账
+        $this->assertSame(200, $this->jsonRequest('POST', "/admin/orders/{$order->id}/resupply", $token, ['supplier_product_id' => $unbound->id])->getStatusCode());
         $this->process()->submit($order->id, $unbound->id);
         $order = Order::find($order->id);
         $this->assertSame([Order::STATUS_SUCCESS, $unbound->id, '99.80', '-0.30'], [$order->status, $order->supplier_product_id, $order->cost_price, $order->profit]);
@@ -299,6 +300,7 @@ class HoldOrderTest extends HttpTestCase
         $abnormal = $this->placeOrder($merchant, $product);
         Order::where('id', $abnormal->id)->update(['status' => Order::STATUS_ABNORMAL]);
         $this->assertSame(422, $this->jsonRequest('POST', "/admin/orders/{$abnormal->id}/resupply", $token, ['supplier_product_id' => $unbound->id, 'remark' => 'x'])->getStatusCode());
+        $this->assertSame(422, $this->jsonRequest('POST', "/admin/orders/{$abnormal->id}/resupply", $token, ['supplier_product_id' => $supplierProduct->id])->getStatusCode(), '异常订单补单仍要写备注');
     }
 
     public function testCategorySwitch()
