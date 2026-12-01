@@ -11,7 +11,7 @@ export const menus: MenuItem[] = [
     children: [
       { path: '/order/orders', title: '订单', icon: Tickets, permission: 'order.view' },
       { path: '/order/abnormal', title: '异常订单', icon: Warning, permission: 'order.view' },
-      { path: '/order/held', title: '押单订单', icon: Timer, permission: 'order.view' },
+      { path: '/order/held', title: '等待处理', icon: Timer, permission: 'order.view' },
     ],
   },
   {

@@ -74,7 +74,7 @@ onMounted(async () => {
     </el-col>
     <el-col v-if="canViewOrderTodos" :span="6">
       <el-card shadow="hover" class="todo" @click="router.push('/order/held')">
-        <el-statistic title="押单订单" :value="todoStore.heldCount" :value-style="todoStyle(todoStore.heldCount)">
+        <el-statistic title="等待处理" :value="todoStore.heldCount" :value-style="todoStyle(todoStore.heldCount)">
           <template #suffix><span class="todo-link">去处理 ›</span></template>
         </el-statistic>
       </el-card>

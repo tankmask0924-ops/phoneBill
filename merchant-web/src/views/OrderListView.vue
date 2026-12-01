@@ -35,12 +35,13 @@ const summary = ref<OrderSummary | null>(null)
 const STATUS_TIPS: Record<string, string> = {
   abnormal: '订单处理异常，平台正在人工核实，结果出来后会回调通知',
   timeout: '超时未出结果，上游出结果后自动更新并回调通知',
+  held: '订单等待平台处理，处理完成后会回调通知',
 }
 
-/** 筛选「充值中」时包含异常、超时的订单（都还没有结果） */
+/** 筛选「充值中」时包含异常、超时、等待处理的订单（都还没有结果） */
 const statusOptions = toOptions(orderStatusLabels)
-  .filter((o) => o.value !== 'abnormal' && o.value !== 'timeout')
-  .map((o) => (o.value === 'processing' ? { ...o, label: '充值中（含异常、超时）' } : o))
+  .filter((o) => !['abnormal', 'timeout', 'held'].includes(o.value))
+  .map((o) => (o.value === 'processing' ? { ...o, label: '充值中（含异常、超时、等待处理）' } : o))
 
 const list = usePagedList<Order, Filters>(
   (params) =>

@@ -151,7 +151,19 @@ class OrderController extends AbstractController
     }
 
     /**
-     * 批量重新提交押单订单，每笔提交给它现在能走的第一家供应商。
+     * 等待处理订单重新提交可选的供应商商品（全部启用中的）。
+     */
+    #[Middleware(AdminAuthMiddleware::class)]
+    #[Middleware(AdminPermissionMiddleware::class)]
+    #[RequiresPermission('order.manage')]
+    #[GetMapping(path: 'resubmit-options')]
+    public function resubmitOptions(): array
+    {
+        return $this->orderAdminService->resubmitOptions();
+    }
+
+    /**
+     * 批量重新提交等待处理订单：都提交给同一个供应商商品，只能是同一面值的订单。
      */
     #[Middleware(AdminAuthMiddleware::class)]
     #[Middleware(AdminPermissionMiddleware::class)]
@@ -159,7 +171,7 @@ class OrderController extends AbstractController
     #[PostMapping(path: 'batch-resupply')]
     public function batchResupply(): array
     {
-        return $this->orderAdminService->batchResupply($this->admin(), $this->request->input('ids'), $this->request->input('remark'), $this->clientIp());
+        return $this->orderAdminService->batchResupply($this->admin(), $this->request->input('ids'), $this->request->input('supplier_product_id'), $this->request->input('remark'), $this->clientIp());
     }
 
     private function admin(): AdminUser

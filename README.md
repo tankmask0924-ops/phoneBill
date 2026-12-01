@@ -175,8 +175,8 @@ npm run build        # 产物在 merchant-web/dist，部署在 /merchant/ 路径
 | GET/POST/PUT/DELETE | `/admin/announcements`、`/merchant-options`、`/{id}`、`/{id}/status`（发布 / 下线）、`/{id}/reads`（已读情况）；`DELETE /{id}` 是软删除 | `announcement.manage` |
 | POST | `/admin/merchants/{id}/balance` | `merchant.balance` |
 | PUT | `/admin/merchants/{id}/credit-limit`（授信额度） | `merchant.credit` |
-| GET | `/admin/orders`、`/filter-options`、`/export`、`/{id}`；`/admin/dashboard`（首页汇总，含销售额和利润）、`/admin/dashboard/order-todos`（异常订单数、押单订单数）、`/admin/dashboard/stats`（经营统计，按日期范围汇总省份统计、省份商品统计）；`/admin/product-stats/provinces`、`/province-products`（省份统计、省份商品统计，含成功金额和利润） | `order.view` |
-| GET/POST | `/admin/orders/{id}/query`、`/{id}/success`、`/{id}/fail`、`/{id}/notify`（手动回调，选成功 / 失败，订单按选的结果改；成功改失败还要 `order.reverse`）、`/batch-notify`（批量手动回调）、`/{id}/resupply-options`、`/{id}/resupply`（手动补单，押单订单的重新提交也走这个）、`/batch-resupply`（批量重新提交押单订单） | `order.manage` |
+| GET | `/admin/orders`、`/filter-options`、`/export`、`/{id}`；`/admin/dashboard`（首页汇总，含销售额和利润）、`/admin/dashboard/order-todos`（异常订单数、等待处理订单数）、`/admin/dashboard/stats`（经营统计，按日期范围汇总省份统计、省份商品统计）；`/admin/product-stats/provinces`、`/province-products`（省份统计、省份商品统计，含成功金额和利润） | `order.view` |
+| GET/POST | `/admin/orders/{id}/query`、`/{id}/success`、`/{id}/fail`、`/{id}/notify`（手动回调，选成功 / 失败，订单按选的结果改；成功改失败还要 `order.reverse`）、`/batch-notify`（批量手动回调）、`/{id}/resupply-options`、`/{id}/resupply`（手动补单，等待处理订单的重新提交也走这个）、`/resubmit-options`（重新提交可选的全部启用中的供应商商品）、`/batch-resupply`（批量重新提交等待处理订单，同一个供应商商品、同一面值） | `order.manage` |
 | POST | `/admin/orders/{id}/reverse` | `order.reverse` |
 | GET/POST | `/open/v1/recharge`、`/order`、`/balance`、`/products` | 商户签名，见 [docs/api.md](docs/api.md) |
 | GET/POST | `/notify/supplier/{供应商编码}` | 供应商回调，由驱动验签 |

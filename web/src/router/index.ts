@@ -49,7 +49,7 @@ const router = createRouter({
           name: 'held-orders',
           component: () => import('@/views/order/OrderListView.vue'),
           props: { held: true },
-          meta: { title: '押单订单' },
+          meta: { title: '等待处理' },
         },
         {
           path: 'merchant/funding-requests',

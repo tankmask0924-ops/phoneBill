@@ -14,6 +14,7 @@ namespace App\Service\Product;
 
 use App\Dao\ChannelMaintenanceDao;
 use App\Dao\ProductRouteDao;
+use App\Dao\SupplierProductDao;
 use App\Service\AbstractService;
 use Hyperf\Cache\Annotation\Cacheable;
 use Hyperf\Cache\Annotation\CacheEvict;
@@ -36,6 +37,9 @@ class ProductRouteService extends AbstractService
 
     #[Inject]
     protected ChannelMaintenanceDao $maintenanceDao;
+
+    #[Inject]
+    protected SupplierProductDao $supplierProductDao;
 
     /**
      * @param list<int> $productIds
@@ -98,6 +102,29 @@ class ProductRouteService extends AbstractService
     public function maintenances(): array
     {
         return $this->maintenanceDao->notEndedAt(date('Y-m-d H:i:s'));
+    }
+
+    /**
+     * 人工指定的供应商商品（不管有没有绑在平台商品上、不看运营商省份和通道维护），格式同 candidates() 的每一项。
+     * 供应商或供应商商品停用、删除了返回 null。
+     *
+     * @return null|array<string, mixed>
+     */
+    public function manualCandidate(int $supplierProductId): ?array
+    {
+        $row = $this->supplierProductDao->activeCandidate($supplierProductId);
+
+        return $row === null ? null : [
+            'supplier_product_id' => (int) $row->supplier_product_id,
+            'supplier_product_name' => $row->supplier_product_name,
+            'external_code' => $row->external_code,
+            'cost_price' => $row->cost_price,
+            'priority' => 0,
+            'supplier_id' => (int) $row->supplier_id,
+            'supplier_name' => $row->supplier_name,
+            'supplier_code' => $row->supplier_code,
+            'supplier_driver' => $row->supplier_driver,
+        ];
     }
 
     #[CacheEvict(prefix: 'route_candidates', all: true)]

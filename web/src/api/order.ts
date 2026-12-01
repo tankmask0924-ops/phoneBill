@@ -32,7 +32,7 @@ export interface Order {
   supplier_name: string | null
   supplier_product_id: number | null
   supplier_product_name: string | null
-  /** pending / processing / abnormal / timeout / held（押单）/ success / failed */
+  /** pending / processing / abnormal / timeout / held（等待处理，押单）/ success / failed */
   status: string
   /** 列表标「异常」：已转异常，或还在充值中但上游返回不明确 */
   abnormal: boolean
@@ -56,13 +56,13 @@ export interface OrderSummary {
   order_count: number
   success_count: number
   failed_count: number
-  /** 充值中、等待中、异常、超时、押单 */
+  /** 充值中、等待中、异常、超时、等待处理 */
   processing_count: number
   /** 其中已转异常的 */
   abnormal_count: number
   /** 其中超时的 */
   timeout_count: number
-  /** 其中押单的 */
+  /** 其中等待处理（押单）的 */
   held_count: number
   success_rate: string | null
   amount: string
@@ -123,6 +123,13 @@ export interface ResupplyOption {
   tried: boolean
 }
 
+/** 等待处理订单重新提交可选的供应商商品：全部启用中的，按供应商分组 */
+export interface ResubmitSupplier {
+  supplier_id: number
+  supplier_name: string
+  products: { supplier_product_id: number; name: string; face_value: number; cost_price: string; operators: OperatorCode[] }[]
+}
+
 export interface OrderFilterOptions {
   merchants: { id: number; name: string }[]
   suppliers: { id: number; name: string }[]
@@ -163,8 +170,11 @@ export const orderApi = {
   /** 手动补单：同一笔订单重新提交给指定的供应商商品 */
   resupply: (id: number, supplierProductId: number, remark: string) =>
     http.post<OrderDetail>(`/admin/orders/${id}/resupply`, { supplier_product_id: supplierProductId, remark }),
-  /** 批量重新提交押单订单：每笔提交给它现在能走的第一家供应商，failures 是没提交成的 */
-  batchResupply: (ids: number[], remark: string) => http.post<BatchNotifyResult>('/admin/orders/batch-resupply', { ids, remark }),
+  /** 等待处理订单重新提交可选的供应商商品（全部启用中的） */
+  resubmitOptions: () => http.get<ResubmitSupplier[]>('/admin/orders/resubmit-options'),
+  /** 批量重新提交等待处理订单：都提交给同一个供应商商品，只能是同一面值的订单；failures 是没提交成的 */
+  batchResupply: (ids: number[], supplierProductId: number, remark: string) =>
+    http.post<BatchNotifyResult>('/admin/orders/batch-resupply', { ids, supplier_product_id: supplierProductId, remark }),
 }
 
 /**

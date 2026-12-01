@@ -89,9 +89,9 @@ class HoldOrderTest extends HttpTestCase
         $this->assertSame([], $this->dispatcher->notifies, '不通知商户');
         $this->assertNull($order->finished_at);
 
-        // 商户看到的是充值中（开放接口、商户后台都一样）
+        // 开放接口查单、回调是充值中；商户后台显示等待处理
         $this->assertSame('processing', make(OrderService::class)->present($order)['status']);
-        $this->assertSame('processing', make(MerchantPortalService::class)->presentOrders([$order])[0]['status']);
+        $this->assertSame('held', make(MerchantPortalService::class)->presentOrders([$order])[0]['status'], '商户后台显示等待处理');
         $this->assertSame('processing', $this->api($merchant, 'GET', '/open/v1/order', ['order_no' => $order->order_no])['data']['status']);
 
         // 押着的单再推提交任务也不会提交（不在待提交 / 处理中）
@@ -232,17 +232,27 @@ class HoldOrderTest extends HttpTestCase
         $this->assertSame(200, $empty->getStatusCode());
         $this->assertSame([], $this->body($empty)['data']);
 
-        // 批量重新提交：每笔给第一家；不是押单的跳过
+        // 批量重新提交：都提交给选的同一个供应商商品；不是等待处理的跳过
         $done = $this->placeOrder($merchant, $product);
         Order::where('id', $done->id)->update(['status' => Order::STATUS_SUCCESS]);
-        $this->assertSame(422, $this->jsonRequest('POST', '/admin/orders/batch-resupply', $token, ['ids' => [$held[0]]])->getStatusCode(), '必须写备注');
+        $target = $supplierProducts[1]->id;
+        $this->assertSame(422, $this->jsonRequest('POST', '/admin/orders/batch-resupply', $token, ['ids' => [$held[0]], 'supplier_product_id' => $target])->getStatusCode(), '必须写备注');
+        $this->assertSame(422, $this->jsonRequest('POST', '/admin/orders/batch-resupply', $token, ['ids' => [$held[0]], 'remark' => 'x'])->getStatusCode(), '必须选供应商商品');
+        // 面值不同的不能一起批量
+        Order::where('id', $done->id)->update(['face_value' => 50]);
+        $mixed = $this->jsonRequest('POST', '/admin/orders/batch-resupply', $token, ['ids' => [$held[0], $done->id], 'supplier_product_id' => $target, 'remark' => 'x']);
+        $this->assertSame(422, $mixed->getStatusCode());
+        $this->assertStringContainsString('同一面值', (string) $mixed->getBody());
+        Order::where('id', $done->id)->update(['face_value' => 100]);
+        $this->assertSame(Order::STATUS_HELD, Order::find($held[0])->status, '整批被拒，一笔都没提交');
+
         $this->dispatcher->submits = [];
-        $result = $this->body($this->jsonRequest('POST', '/admin/orders/batch-resupply', $token, ['ids' => [$held[0], $held[1], $done->id], 'remark' => '批量重提']));
+        $result = $this->body($this->jsonRequest('POST', '/admin/orders/batch-resupply', $token, ['ids' => [$held[0], $held[1], $done->id], 'supplier_product_id' => $target, 'remark' => '批量重提']));
         $this->assertSame([3, 2], [$result['total'], $result['succeeded']]);
         $this->assertSame([$done->id], array_column($result['failures'], 'id'));
         $this->assertSame([
-            ['order_id' => $held[0], 'delay' => 0, 'preferred' => $supplierProducts[0]->id],
-            ['order_id' => $held[1], 'delay' => 0, 'preferred' => $supplierProducts[0]->id],
+            ['order_id' => $held[0], 'delay' => 0, 'preferred' => $target],
+            ['order_id' => $held[1], 'delay' => 0, 'preferred' => $target],
         ], $this->dispatcher->submits);
         $this->assertSame([Order::STATUS_PROCESSING], Order::whereIn('id', [$held[0], $held[1]])->distinct()->pluck('status')->all());
 
@@ -253,6 +263,42 @@ class HoldOrderTest extends HttpTestCase
         $this->assertSame([$held[2]], array_column($this->dispatcher->notifies, 'order_id'));
         $refunds = MerchantBalanceLog::where('merchant_id', $merchant->id)->where('type', MerchantBalanceLog::TYPE_ORDER_REFUND)->count();
         $this->assertSame(1, $refunds);
+    }
+
+    public function testResubmitToAnySupplierProduct()
+    {
+        [$merchant, $product] = $this->scenario(['failed']);
+        $token = $this->loginAs($this->createAdminWithPermissions(['order.view', 'order.manage']));
+        $order = $this->placeOrder($merchant, $product);
+        $this->process()->submit($order->id);
+
+        // 没绑在这个平台商品上的供应商商品
+        $other = $this->createSupplier(['*'], 'active', 'success');
+        $unbound = $this->createSupplierProduct($other, ['cmcc', 'cucc'], 100, '99.80');
+        $ctccOnly = $this->createSupplierProduct($other, ['ctcc'], 100, '97.00');
+        $disabled = $this->createSupplierProduct($other, ['cmcc'], 100, '97.00', 'disabled');
+
+        // 可选的：全部启用中的供应商商品，按供应商分组，带面值、成本、运营商
+        $options = $this->body($this->jsonRequest('GET', '/admin/orders/resubmit-options', $token));
+        $group = array_values(array_filter($options, static fn (array $s) => $s['supplier_id'] === $other->id))[0];
+        $this->assertSame([$unbound->id, $ctccOnly->id], array_column($group['products'], 'supplier_product_id'), '停用的不列');
+        $this->assertSame(['face_value' => 100, 'cost_price' => '99.80', 'operators' => ['cmcc', 'cucc']], array_intersect_key($group['products'][0], array_flip(['face_value', 'cost_price', 'operators'])));
+        $this->assertSame(403, $this->jsonRequest('GET', '/admin/orders/resubmit-options', $this->loginAs($this->createAdminWithPermissions(['order.view'])))->getStatusCode());
+
+        // 运营商不支持、停用的不能选
+        $this->assertSame(422, $this->jsonRequest('POST', "/admin/orders/{$order->id}/resupply", $token, ['supplier_product_id' => $ctccOnly->id, 'remark' => 'x'])->getStatusCode());
+        $this->assertSame(422, $this->jsonRequest('POST', "/admin/orders/{$order->id}/resupply", $token, ['supplier_product_id' => $disabled->id, 'remark' => 'x'])->getStatusCode());
+
+        // 提交给没绑定的供应商商品：按它的成本记账
+        $this->jsonRequest('POST', "/admin/orders/{$order->id}/resupply", $token, ['supplier_product_id' => $unbound->id, 'remark' => '换没绑定的一家']);
+        $this->process()->submit($order->id, $unbound->id);
+        $order = Order::find($order->id);
+        $this->assertSame([Order::STATUS_SUCCESS, $unbound->id, '99.80', '-0.30'], [$order->status, $order->supplier_product_id, $order->cost_price, $order->profit]);
+
+        // 异常订单的手动补单仍只能选这笔订单能走的候选
+        $abnormal = $this->placeOrder($merchant, $product);
+        Order::where('id', $abnormal->id)->update(['status' => Order::STATUS_ABNORMAL]);
+        $this->assertSame(422, $this->jsonRequest('POST', "/admin/orders/{$abnormal->id}/resupply", $token, ['supplier_product_id' => $unbound->id, 'remark' => 'x'])->getStatusCode());
     }
 
     public function testCategorySwitch()

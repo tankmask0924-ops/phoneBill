@@ -80,7 +80,8 @@ class OrderProcessService extends AbstractService
     /**
      * 把订单提交给下一个还没试过的候选供应商商品；没有可试的就失败退款。
      *
-     * @param null|int $preferredSupplierProductId 手动补单指定的供应商商品：试过的也可以再提交一次；已经不能用了就按正常顺序
+     * @param null|int $preferredSupplierProductId 手动补单 / 重新提交指定的供应商商品：试过的也可以再提交一次；没绑在平台商品上的也行
+     *                                             （等待处理订单可以选全部供应商商品）；停用、删除了就按正常顺序
      */
     public function submit(int $orderId, ?int $preferredSupplierProductId = null): void
     {
@@ -105,6 +106,9 @@ class OrderProcessService extends AbstractService
                 $candidates = [];
                 if ($preferredSupplierProductId !== null) {
                     $candidates = array_values(array_filter($all, static fn (array $c) => (int) $c['supplier_product_id'] === $preferredSupplierProductId));
+                    if ($candidates === [] && ($manual = $this->productRouteService->manualCandidate($preferredSupplierProductId)) !== null) {
+                        $candidates = [$manual];
+                    }
                     $preferredSupplierProductId = null;
                 }
                 if ($candidates === []) {

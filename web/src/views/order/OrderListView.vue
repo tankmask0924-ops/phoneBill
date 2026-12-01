@@ -4,7 +4,7 @@ import { formatDuration, recentDays } from '@/utils/date'
 import { usePagedList } from '@/utils/paged'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { ArrowDown, DocumentCopy, Download } from '@element-plus/icons-vue'
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import {
   downloadOrders,
   type NotifyResult,
@@ -13,8 +13,10 @@ import {
   type OrderDetail,
   type OrderFilterOptions,
   type OrderSummary,
+  type ResubmitSupplier,
   type ResupplyOption,
 } from '@/api/order'
+import type { OperatorCode } from '@/api/product'
 import {
   attemptStatusLabels,
   balanceTypeLabels,
@@ -29,7 +31,7 @@ import {
 import { usePermissionStore } from '@/stores/permission'
 import { useTodoStore } from '@/stores/todo'
 
-/** 异常订单页固定只看 abnormal，押单订单页固定只看 held */
+/** 异常订单页固定只看 abnormal，等待处理页固定只看 held */
 const props = defineProps<{ abnormal?: boolean; held?: boolean }>()
 const fixedStatus = computed(() => (props.abnormal ? 'abnormal' : props.held ? 'held' : null))
 
@@ -51,7 +53,7 @@ type Filters = {
   dates: [string, string] | null
 }
 
-/** 日期范围拆成 created_from / created_to；异常、押单订单页固定状态 */
+/** 日期范围拆成 created_from / created_to；异常、等待处理页固定状态 */
 function toParams(params: Record<string, unknown>): Record<string, unknown> {
   const { dates, ...rest } = params as Record<string, unknown> & { dates?: [string, string] }
   const result: Record<string, unknown> = dates ? { ...rest, created_from: dates[0], created_to: dates[1] } : rest
@@ -70,7 +72,7 @@ const list = usePagedList<Order, Filters>(
       summary.value = result.summary
       return result
     }),
-  // 异常、押单订单页不限时间：不管多久都要处理
+  // 异常、等待处理页不限时间：不管多久都要处理
   { keyword: '', batch_no: '', source: '', mobile: '', merchant_id: '', supplier_id: '', status: '', operator: '', province: '', face_value: '', dates: fixedStatus.value ? null : recentDays() },
   20,
 )
@@ -193,7 +195,7 @@ async function query() {
   } else if (result.status === 'timeout') {
     next = '订单仍是超时，上游出结果后会自动处理，也可以到供应商后台核实后人工处理。'
   } else if (result.status === 'held') {
-    next = '订单是押单：供应商明确失败后没有换下一家、没有退款。可以「重新提交」给供应商，或「置为失败并退款」。'
+    next = '订单在等待处理（押单）：供应商明确失败后没有换下一家、没有退款。可以「重新提交」给供应商，或「置为失败并退款」。'
   } else if (result.status === 'processing' && result.query_results.some((r) => r.applied && r.status === 'failed')) {
     next = '上游确认失败，已在排队换下一个供应商重新提交，稍后点「刷新」看结果；没有其他供应商可换时会失败退款并通知商户。'
   } else if (result.status === 'abnormal') {
@@ -386,7 +388,7 @@ function rowClass({ row }: { row: Order }): string {
   return row.abnormal ? 'abnormal-row' : ''
 }
 
-// ---- 手动补单（押单订单叫「重新提交」）----
+// ---- 手动补单（异常、超时订单）----
 const resupplyVisible = ref(false)
 const resupplyOptions = ref<ResupplyOption[]>([])
 const resupplyForm = ref<{ supplier_product_id: number | undefined; remark: string }>({ supplier_product_id: undefined, remark: '' })
@@ -397,8 +399,8 @@ async function openResupply() {
     ElMessage.warning('这笔订单现在没有能走的供应商商品（可能都下架、停用或在维护）')
     return
   }
-  // 押单订单默认选第一家；其他默认选还没试过的第一个，都试过就选第一个
-  const first = detail.value!.status === 'held' ? resupplyOptions.value[0] : (resupplyOptions.value.find((o) => !o.tried) ?? resupplyOptions.value[0])
+  // 默认选还没试过的第一个，都试过就选第一个
+  const first = resupplyOptions.value.find((o) => !o.tried) ?? resupplyOptions.value[0]
   resupplyForm.value = { supplier_product_id: first.supplier_product_id, remark: '' }
   resupplyVisible.value = true
 }
@@ -410,25 +412,155 @@ async function resupply() {
     return
   }
   resupplyVisible.value = false
-  const label = detail.value!.status === 'held' ? '已重新提交' : '已补单'
-  await act(() => orderApi.resupply(detail.value!.id, spId, remark.trim()), `${label}，正在提交给供应商，稍后点「刷新」看结果`)
+  await act(() => orderApi.resupply(detail.value!.id, spId, remark.trim()), '已补单，正在提交给供应商，稍后点「刷新」看结果')
 }
 
-/** 批量重新提交勾选的押单订单：每笔提交给它现在能走的第一家供应商 */
-async function batchResupply() {
-  const orders = selected.value
-  const notHeld = orders.filter((o) => o.status !== 'held').length
-  const remark = await askRemark(
-    `批量重新提交（${orders.length} 笔）`,
-    `勾选的押单订单会重新提交给各自现在能走的第一家供应商（同一笔订单，不重复扣款），再失败会继续押单。${notHeld ? `其中 ${notHeld} 笔不是押单，会跳过。` : ''}请填写备注：`,
-  )
-  if (!remark) {
+// ---- 等待处理订单重新提交（单笔从详情进，批量从列表勾选进）：先选供应商、再选运营商、再选商品，提交前二次确认差额 ----
+const resubmitVisible = ref(false)
+const resubmitOrders = ref<Order[]>([])
+const resubmitFromDetail = ref(false)
+const resubmitSuppliers = ref<ResubmitSupplier[]>([])
+const resubmitForm = ref<{ supplier_id: number | undefined; operator: string; supplier_product_id: number | undefined; remark: string }>({
+  supplier_id: undefined,
+  operator: '',
+  supplier_product_id: undefined,
+  remark: '',
+})
+
+/** 金额字符串按分算，避免浮点误差 */
+const cents = (v: string | number) => Math.round(Number(v) * 100)
+const yuan = (c: number) => (c / 100).toFixed(2)
+
+async function openResubmit(orders: Order[], fromDetail: boolean) {
+  if (orders.some((o) => o.status !== 'held')) {
+    ElMessage.warning('只能重新提交等待处理的订单，请只勾选等待处理订单')
+    return
+  }
+  const faceValues = [...new Set(orders.map((o) => o.face_value))].sort((a, b) => a - b)
+  if (faceValues.length > 1) {
+    ElMessage.warning(`只能批量重新提交同一面值的订单，勾选的订单有 ${faceValues.join('、')} 元几种面值`)
+    return
+  }
+  resubmitSuppliers.value = await orderApi.resubmitOptions()
+  if (resubmitSuppliers.value.length === 0) {
+    ElMessage.warning('现在没有启用中的供应商商品')
+    return
+  }
+  const operators = [...new Set(orders.map((o) => o.operator))]
+  resubmitOrders.value = orders
+  resubmitFromDetail.value = fromDetail
+  resubmitForm.value = { supplier_id: undefined, operator: operators.length === 1 ? operators[0] : '', supplier_product_id: undefined, remark: '' }
+  resubmitVisible.value = true
+}
+
+const resubmitSupplier = computed(() => resubmitSuppliers.value.find((s) => s.supplier_id === resubmitForm.value.supplier_id))
+
+/** 选中供应商的商品支持的运营商 */
+const resubmitOperators = computed(() => {
+  const codes = new Set(resubmitSupplier.value?.products.flatMap((p) => p.operators) ?? [])
+  return Object.keys(operatorLabels).filter((code) => codes.has(code as OperatorCode))
+})
+
+/** 选中供应商、运营商下的商品，和订单同面值的排在前面 */
+const resubmitProducts = computed(() => {
+  const face = resubmitOrders.value[0]?.face_value
+  return (resubmitSupplier.value?.products ?? [])
+    .filter((p) => p.operators.includes(resubmitForm.value.operator as OperatorCode))
+    .slice()
+    .sort((a, b) => Number(b.face_value === face) - Number(a.face_value === face))
+})
+
+const resubmitProduct = computed(() => resubmitProducts.value.find((p) => p.supplier_product_id === resubmitForm.value.supplier_product_id))
+
+watch(
+  () => resubmitForm.value.supplier_id,
+  (supplierId) => {
+    // 打开弹窗时整个表单重置，supplier_id 变回空：保留默认的运营商（订单的运营商）
+    if (supplierId === undefined) {
+      return
+    }
+    // 换了供应商：优先选订单号码的运营商（批量时都一样才有），这家没有就保留当前的，再不行只有一个就选上
+    const available = resubmitOperators.value
+    const own = [...new Set(resubmitOrders.value.map((o) => o.operator as string))]
+    if (own.length === 1 && available.includes(own[0])) {
+      resubmitForm.value.operator = own[0]
+    } else if (!available.includes(resubmitForm.value.operator)) {
+      resubmitForm.value.operator = available.length === 1 ? available[0] : ''
+    }
+    resubmitForm.value.supplier_product_id = undefined
+  },
+)
+watch(
+  () => resubmitForm.value.operator,
+  () => {
+    resubmitForm.value.supplier_product_id = undefined
+  },
+)
+
+/** 选好商品后的金额对比和要提醒的差异 */
+const resubmitCheck = computed(() => {
+  const product = resubmitProduct.value
+  const orders = resubmitOrders.value
+  if (!product || orders.length === 0) {
+    return null
+  }
+  const sale = orders.reduce((sum, o) => sum + cents(o.sale_price), 0)
+  const cost = cents(product.cost_price) * orders.length
+  const diff = sale - cost
+  const warnings: string[] = []
+  const face = orders[0].face_value
+  if (product.face_value !== face) {
+    warnings.push(`商品面值 ${product.face_value} 元和订单面值 ${face} 元不一致，可能充错金额`)
+  }
+  if (diff < 0) {
+    warnings.push(`成本高于扣款，${orders.length > 1 ? '合计' : ''}亏损 ${yuan(-diff)} 元`)
+  }
+  const unsupported = orders.filter((o) => !product.operators.includes(o.operator)).length
+  if (unsupported) {
+    warnings.push(`${unsupported} 笔订单的号码运营商这个商品不支持，会提交不了`)
+  }
+  // 单笔：和上次提交的成本比
+  const lastCost = resubmitFromDetail.value ? detail.value?.attempts.at(-1)?.cost_price : undefined
+  if (lastCost !== undefined && cents(lastCost) !== cents(product.cost_price)) {
+    const change = cents(product.cost_price) - cents(lastCost)
+    warnings.push(`成本比上次提交（${lastCost} 元）${change > 0 ? '高' : '低'} ${yuan(Math.abs(change))} 元`)
+  }
+  return { sale: yuan(sale), cost: yuan(cost), diff: yuan(diff), loss: diff < 0, warnings }
+})
+
+async function submitResubmit() {
+  const { supplier_product_id: spId, remark } = resubmitForm.value
+  const product = resubmitProduct.value
+  const check = resubmitCheck.value
+  if (!spId || !product || !check || !remark.trim()) {
+    ElMessage.warning('请选择供应商、运营商、商品，并填写备注')
+    return
+  }
+  const count = resubmitOrders.value.length
+  const lines = [
+    `${count > 1 ? `${count} 笔订单都` : '这笔订单'}会提交给：${resubmitSupplier.value!.supplier_name} · ${product.name}（面值 ${product.face_value} 元）`,
+    `扣款${count > 1 ? '合计' : ''} ${check.sale} 元，成本${count > 1 ? '合计' : ''} ${check.cost} 元，差额 ${check.diff} 元`,
+    ...check.warnings.map((w) => `⚠ ${w}`),
+    '同一笔订单、不重复扣款，再失败会继续等待处理。确定提交吗？',
+  ]
+  try {
+    await ElMessageBox.confirm(lines.join('\n'), '确认重新提交', {
+      type: check.warnings.length ? 'warning' : 'info',
+      confirmButtonText: '确定提交',
+      customStyle: { whiteSpace: 'pre-line' },
+    })
+  } catch {
+    return
+  }
+  resubmitVisible.value = false
+  if (resubmitFromDetail.value) {
+    await act(() => orderApi.resupply(detail.value!.id, spId, remark.trim()), '已重新提交，正在提交给供应商，稍后点「刷新」看结果')
     return
   }
   acting.value = true
   let outcome
   try {
-    outcome = await orderApi.batchResupply(orders.map((o) => o.id), remark)
+    outcome = await orderApi.batchResupply(resubmitOrders.value.map((o) => o.id), spId, remark.trim())
     await reload()
   } finally {
     acting.value = false
@@ -437,8 +569,8 @@ async function batchResupply() {
     ElMessage.success(`已重新提交 ${outcome.succeeded} 笔，稍后刷新看结果`)
     return
   }
-  const lines = outcome.failures.map((f) => `${f.order_no ?? f.id}：${f.message}`)
-  await ElMessageBox.alert([`已提交 ${outcome.succeeded} 笔，没提交成 ${outcome.failures.length} 笔：`, ...lines].join('\n'), '批量重新提交', {
+  const failed = outcome.failures.map((f) => `${f.order_no ?? f.id}：${f.message}`)
+  await ElMessageBox.alert([`已提交 ${outcome.succeeded} 笔，没提交成 ${outcome.failures.length} 笔：`, ...failed].join('\n'), '批量重新提交', {
     type: 'warning',
     customStyle: { whiteSpace: 'pre-line' },
   }).catch(() => undefined)
@@ -477,7 +609,7 @@ onMounted(async () => {
       :closable="false"
       show-icon
       class="tip-bar"
-      title="商品分类开了「押单」的订单，供应商明确失败后会进这里：不换下一家、不退款，商户看到的是充值中。可以「重新提交」给供应商（同一笔订单，不重复扣款，再失败继续押单；勾选后可批量提交给各自的第一家），或「置为失败并退款」（会通知商户）。"
+      title="商品分类开了「押单」的订单，供应商明确失败后会进这里：不换下一家、不退款，商户后台显示「等待处理」。可以「重新提交」给任意启用中的供应商商品（同一笔订单，不重复扣款，再失败继续等待处理；勾选同一面值的订单可以批量提交给同一个商品），或「置为失败并退款」（会通知商户）。"
     />
     <el-form inline @submit.prevent="list.search">
       <el-form-item>
@@ -558,7 +690,7 @@ onMounted(async () => {
         <el-button v-if="canManage" type="primary" plain :disabled="selected.length === 0" @click="openNotify(selected, false)">
           批量手动回调{{ selected.length ? `（${selected.length}）` : '' }}
         </el-button>
-        <el-button v-if="canManage && props.held" type="warning" plain :disabled="selected.length === 0" @click="batchResupply">
+        <el-button v-if="canManage && props.held" type="warning" plain :disabled="selected.length === 0" @click="openResubmit(selected, false)">
           批量重新提交{{ selected.length ? `（${selected.length}）` : '' }}
         </el-button>
       </el-form-item>
@@ -572,7 +704,7 @@ onMounted(async () => {
           成功 {{ summary.success_count }} · 失败 {{ summary.failed_count }} · 处理中 {{ summary.processing_count }}
           <span v-if="summary.abnormal_count" class="loss">（异常 {{ summary.abnormal_count }}）</span>
           <span v-if="summary.timeout_count" class="warn">（超时 {{ summary.timeout_count }}）</span>
-          <span v-if="summary.held_count" class="loss">（押单 {{ summary.held_count }}）</span>
+          <span v-if="summary.held_count" class="loss">（等待处理 {{ summary.held_count }}）</span>
         </div>
       </div>
       <div class="summary-item">
@@ -682,7 +814,7 @@ onMounted(async () => {
           <el-button v-if="canManage && ['abnormal', 'timeout', 'held'].includes(detail.status)" type="danger" @click="confirmFailed">置为失败并退款</el-button>
           <el-button v-if="canReverse && detail.status === 'success'" type="danger" plain @click="reverse">冲正</el-button>
           <el-button v-if="canManage && (detail.status === 'abnormal' || detail.status === 'timeout')" type="primary" plain @click="openResupply">手动补单</el-button>
-          <el-button v-if="canManage && detail.status === 'held'" type="primary" @click="openResupply">重新提交</el-button>
+          <el-button v-if="canManage && detail.status === 'held'" type="primary" @click="openResubmit([detail], true)">重新提交</el-button>
           <el-button v-if="canManage" type="primary" plain @click="openNotify([detail], true)">手动回调</el-button>
         </div>
 
@@ -822,11 +954,8 @@ onMounted(async () => {
     </template>
   </el-dialog>
 
-  <el-dialog v-model="resupplyVisible" :title="detail?.status === 'held' ? '重新提交' : '手动补单'" width="620px">
-    <el-alert v-if="detail?.status === 'held'" type="info" :closable="false" show-icon class="warning">
-      押单订单之前的提交都是供应商明确失败，重新提交会把这笔订单（同一个订单号、不重复扣款）提交给下面选的供应商商品，再失败会继续押单。
-    </el-alert>
-    <el-alert v-else type="warning" :closable="false" show-icon class="warning">
+  <el-dialog v-model="resupplyVisible" title="手动补单" width="620px">
+    <el-alert type="warning" :closable="false" show-icon class="warning">
       补单会把这笔订单（同一个订单号、不重复扣款）重新提交给下面选的供应商商品。
       <b>请先到上游后台确认原来的提交确实没有充上</b>，否则会重复充值。原来还在处理中的提交会记为「人工确认上游未成功」。
     </el-alert>
@@ -847,7 +976,69 @@ onMounted(async () => {
     </el-form>
     <template #footer>
       <el-button @click="resupplyVisible = false">取消</el-button>
-      <el-button type="primary" @click="resupply">{{ detail?.status === 'held' ? '确认提交' : '确认补单' }}</el-button>
+      <el-button type="primary" @click="resupply">确认补单</el-button>
+    </template>
+  </el-dialog>
+
+  <el-dialog v-model="resubmitVisible" :title="resubmitFromDetail ? '重新提交' : `批量重新提交（${resubmitOrders.length} 笔）`" width="660px">
+    <el-alert type="info" :closable="false" show-icon class="warning">
+      之前的提交都是供应商明确失败。可以选任意启用中的供应商商品（不限这个商品绑定的），同一笔订单、不重复扣款，再失败会继续等待处理。
+    </el-alert>
+    <el-form label-width="96px">
+      <el-form-item label="订单">
+        <span v-if="resubmitOrders.length === 1">
+          {{ resubmitOrders[0].order_no }} · {{ labelOf(operatorLabels, resubmitOrders[0].operator) }} · 面值 {{ resubmitOrders[0].face_value }} 元 · 扣款 {{ resubmitOrders[0].sale_price }} 元
+        </span>
+        <span v-else>{{ resubmitOrders.length }} 笔，面值都是 {{ resubmitOrders[0]?.face_value }} 元</span>
+      </el-form-item>
+      <el-form-item label="供应商" required>
+        <el-select v-model="resubmitForm.supplier_id" filterable placeholder="先选供应商" style="width: 100%">
+          <el-option v-for="s in resubmitSuppliers" :key="s.supplier_id" :label="s.supplier_name" :value="s.supplier_id" />
+        </el-select>
+      </el-form-item>
+      <el-form-item label="运营商" required>
+        <el-radio-group v-model="resubmitForm.operator" :disabled="!resubmitSupplier">
+          <el-radio-button v-for="code in resubmitOperators" :key="code" :value="code">{{ labelOf(operatorLabels, code) }}</el-radio-button>
+        </el-radio-group>
+        <span v-if="resubmitSupplier && resubmitOperators.length === 0" class="muted">这个供应商没有可用的商品</span>
+      </el-form-item>
+      <el-form-item label="商品" required>
+        <el-select
+          v-model="resubmitForm.supplier_product_id"
+          filterable
+          :disabled="!resubmitSupplier || !resubmitForm.operator"
+          :placeholder="!resubmitSupplier ? '先选供应商' : resubmitForm.operator ? '选择供应商商品' : '先选运营商'"
+          style="width: 100%"
+        >
+          <el-option
+            v-for="p in resubmitProducts"
+            :key="p.supplier_product_id"
+            :value="p.supplier_product_id"
+            :label="`${p.name} · 面值 ${p.face_value} 元 · 成本 ${p.cost_price} 元`"
+          >
+            <span>{{ p.name }}</span>
+            <span class="option-meta" :class="{ loss: p.face_value !== resubmitOrders[0]?.face_value }">面值 {{ p.face_value }} 元 · 成本 {{ p.cost_price }} 元</span>
+          </el-option>
+        </el-select>
+      </el-form-item>
+      <el-form-item v-if="resubmitCheck" label="金额">
+        <div>
+          扣款{{ resubmitOrders.length > 1 ? '合计' : '' }} {{ resubmitCheck.sale }} 元 − 成本{{ resubmitOrders.length > 1 ? '合计' : '' }} {{ resubmitCheck.cost }} 元 =
+          差额 <b :class="resubmitCheck.loss ? 'loss' : 'gain'">{{ resubmitCheck.diff }}</b> 元
+        </div>
+      </el-form-item>
+      <el-form-item v-if="resubmitCheck?.warnings.length" label="注意">
+        <ul class="effects loss">
+          <li v-for="w in resubmitCheck.warnings" :key="w">{{ w }}</li>
+        </ul>
+      </el-form-item>
+      <el-form-item label="备注" required>
+        <el-input v-model="resubmitForm.remark" type="textarea" :rows="2" maxlength="200" placeholder="必填，如：上游补货了，换一家提交" />
+      </el-form-item>
+    </el-form>
+    <template #footer>
+      <el-button @click="resubmitVisible = false">取消</el-button>
+      <el-button type="primary" @click="submitResubmit">提交</el-button>
     </template>
   </el-dialog>
 </template>
@@ -924,6 +1115,17 @@ onMounted(async () => {
   font-size: 22px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
+}
+
+.option-meta {
+  float: right;
+  margin-left: 16px;
+  color: #909399;
+  font-size: 12px;
+}
+
+.option-meta.loss {
+  color: var(--el-color-danger);
 }
 
 .loss {
