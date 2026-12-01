@@ -82,7 +82,7 @@ class DashboardAdminService extends AbstractService
     }
 
     /**
-     * 订单待办：异常订单、押单订单（都等人工处理）的数量，实时查。
+     * 订单待办：异常订单、压单订单（都等人工处理）的数量，实时查。
      *
      * @return array{abnormal_orders: int, held_orders: int}
      */

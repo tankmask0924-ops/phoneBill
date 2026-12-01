@@ -178,7 +178,7 @@ export interface ProductCategory {
   mobile_limit_days: number
   mobile_limit_orders: number
   mobile_limit_processing: number
-  /** 押单：供应商明确失败时订单转押单，不换下一家、不退款，人工重新提交或置失败 */
+  /** 压单：供应商明确失败时订单转压单，不换下一家、不退款，人工重新提交或置失败 */
   hold_orders: boolean
   remark: string | null
   /** 用这个分类的平台商品数，大于 0 时不能删除 */

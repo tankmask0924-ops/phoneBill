@@ -354,7 +354,7 @@ class MerchantPortalService extends AbstractService
 
     /**
      * 商户后台（列表、详情、导出）看到的订单：平台这边异常、商户这边还没出结果的，状态显示为 abnormal（见 Order::abnormalForMerchant()）；
-     * 超时的显示为 timeout（上游出结果后自动更新并回调）；等待处理（押单）的显示为 held。
+     * 超时的显示为 timeout（上游出结果后自动更新并回调）；等待处理（压单）的显示为 held。
      * 只用于商户后台；开放接口查单、回调用 OrderService::present()，异常、超时、等待处理仍然是 processing。
      *
      * @param list<Order> $orders

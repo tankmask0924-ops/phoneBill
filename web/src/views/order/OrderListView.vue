@@ -195,7 +195,7 @@ async function query() {
   } else if (result.status === 'timeout') {
     next = '订单仍是超时，上游出结果后会自动处理，也可以到供应商后台核实后人工处理。'
   } else if (result.status === 'held') {
-    next = '订单在等待处理（押单）：供应商明确失败后没有换下一家、没有退款。可以「重新提交」给供应商，或「置为失败并退款」。'
+    next = '订单在等待处理（压单）：供应商明确失败后没有换下一家、没有退款。可以「重新提交」给供应商，或「置为失败并退款」。'
   } else if (result.status === 'processing' && result.query_results.some((r) => r.applied && r.status === 'failed')) {
     next = '上游确认失败，已在排队换下一个供应商重新提交，稍后点「刷新」看结果；没有其他供应商可换时会失败退款并通知商户。'
   } else if (result.status === 'abnormal') {
@@ -609,7 +609,7 @@ onMounted(async () => {
       :closable="false"
       show-icon
       class="tip-bar"
-      title="商品分类开了「押单」的订单，供应商明确失败后会进这里：不换下一家、不退款，商户后台显示「等待处理」。可以「重新提交」给任意启用中的供应商商品（同一笔订单，不重复扣款，再失败继续等待处理；勾选同一面值的订单可以批量提交给同一个商品），或「置为失败并退款」（会通知商户）。"
+      title="商品分类开了「压单」的订单，供应商明确失败后会进这里：不换下一家、不退款，商户后台显示「等待处理」。可以「重新提交」给任意启用中的供应商商品（同一笔订单，不重复扣款，再失败继续等待处理；勾选同一面值的订单可以批量提交给同一个商品），或「置为失败并退款」（会通知商户）。"
     />
     <el-form inline @submit.prevent="list.search">
       <el-form-item>

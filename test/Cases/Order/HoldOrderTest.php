@@ -41,7 +41,7 @@ use HyperfTest\Support\FakeOrderDispatcher;
 use function Hyperf\Support\make;
 
 /**
- * 押单（商品分类开关，docs/project.md 2.5）：供应商明确失败就转押单，不换下一家、不退款、不通知商户；
+ * 压单（商品分类开关，docs/project.md 2.5）：供应商明确失败就转压单，不换下一家、不退款、不通知商户；
  * 人工重新提交（单笔 / 批量）、置失败退款；分类开关、待办数量。
  *
  * @internal
@@ -82,7 +82,7 @@ class HoldOrderTest extends HttpTestCase
         $this->process()->submit($order->id);
 
         $order = Order::find($order->id);
-        $this->assertSame(Order::STATUS_HELD, $order->status, '第一家失败就押单');
+        $this->assertSame(Order::STATUS_HELD, $order->status, '第一家失败就压单');
         $this->assertSame([OrderAttempt::STATUS_FAILED], OrderAttempt::where('order_id', $order->id)->pluck('status')->all(), '没有换第二家');
         $this->assertSame('900.50', Merchant::find($merchant->id)->balance, '不退款');
         $this->assertSame(['order_pay'], MerchantBalanceLog::where('merchant_id', $merchant->id)->pluck('type')->all());
@@ -111,7 +111,7 @@ class HoldOrderTest extends HttpTestCase
     {
         [$merchant, $product, , , $supplierProducts] = $this->scenario(['failed']);
         $order = $this->placeOrder($merchant, $product);
-        // 下单后通道没了：没有可用通道直接失败退款，不押单
+        // 下单后通道没了：没有可用通道直接失败退款，不压单
         SupplierProduct::where('id', $supplierProducts[0]->id)->update(['status' => 'disabled']);
         make(ProductRouteService::class)->flushConfig();
         $this->process()->submit($order->id);
@@ -126,7 +126,7 @@ class HoldOrderTest extends HttpTestCase
     {
         [$merchant, $product, , $suppliers] = $this->scenario(['processing', 'success']);
 
-        // 超时后上游失败：押单，不退款
+        // 超时后上游失败：压单，不退款
         $order = $this->placeOrder($merchant, $product);
         $this->process()->submit($order->id);
         Order::where('id', $order->id)->update(['created_at' => date('Y-m-d H:i:s', time() - 3 * 3600)]);
@@ -137,7 +137,7 @@ class HoldOrderTest extends HttpTestCase
         $this->assertSame(Order::STATUS_HELD, Order::find($order->id)->status);
         $this->assertSame('900.50', Merchant::find($merchant->id)->balance);
 
-        // 处理中的单回调失败：押单，不推换供应商的任务
+        // 处理中的单回调失败：压单，不推换供应商的任务
         $second = $this->placeOrder($merchant, $product);
         $this->process()->submit($second->id);
         $this->dispatcher->submits = [];
@@ -146,7 +146,7 @@ class HoldOrderTest extends HttpTestCase
         $this->assertSame(Order::STATUS_HELD, Order::find($second->id)->status);
         $this->assertSame([], $this->dispatcher->submits);
 
-        // 提交时接口异常（人工处理单）、之后上游回调失败：交回正常流程后押单，人工处理单标记取消
+        // 提交时接口异常（人工处理单）、之后上游回调失败：交回正常流程后压单，人工处理单标记取消
         $this->setMockResult($suppliers[0], 'timeout');
         $third = $this->placeOrder($merchant, $product);
         $this->process()->submit($third->id);
@@ -168,11 +168,11 @@ class HoldOrderTest extends HttpTestCase
 
         $detail = $this->body($this->jsonRequest('GET', "/admin/orders/{$order->id}", $token));
         $this->assertSame('held', $detail['status']);
-        $this->assertNotEmpty(array_filter($detail['warnings'], static fn (string $w) => str_contains($w, '押单')));
-        // 押单不能人工置成功
+        $this->assertNotEmpty(array_filter($detail['warnings'], static fn (string $w) => str_contains($w, '压单')));
+        // 压单不能人工置成功
         $this->assertSame(422, $this->jsonRequest('POST', "/admin/orders/{$order->id}/success", $token, ['remark' => 'x'])->getStatusCode());
 
-        // 重新提交给试过的第一家：再失败继续押单，同一笔订单不重复扣款
+        // 重新提交给试过的第一家：再失败继续压单，同一笔订单不重复扣款
         $this->dispatcher->submits = [];
         $resubmitted = $this->body($this->jsonRequest('POST', "/admin/orders/{$order->id}/resupply", $token, ['supplier_product_id' => $supplierProducts[0]->id, 'remark' => '上游补货了']));
         $this->assertSame('processing', $resubmitted['status']);
@@ -222,7 +222,7 @@ class HoldOrderTest extends HttpTestCase
         }
         $this->assertSame([Order::STATUS_HELD], Order::whereIn('id', $held)->distinct()->pluck('status')->all());
 
-        // 待办数量、押单筛选
+        // 待办数量、压单筛选
         $todos = $this->body($this->jsonRequest('GET', '/admin/dashboard/order-todos', $token));
         $this->assertGreaterThanOrEqual(3, $todos['held_orders']);
         $list = $this->body($this->jsonRequest('GET', "/admin/orders?status=held&merchant_id={$merchant->id}", $token));
@@ -321,7 +321,7 @@ class HoldOrderTest extends HttpTestCase
     }
 
     /**
-     * 一个开了押单的分类下的商品，每个模拟结果一个供应商（按顺序优先级 1、2…），余额 1000 的商户（移动价 99.50）。
+     * 一个开了压单的分类下的商品，每个模拟结果一个供应商（按顺序优先级 1、2…），余额 1000 的商户（移动价 99.50）。
      *
      * @param list<string> $results 模拟供应商的返回：success / failed / processing / timeout
      * @return array{0: Merchant, 1: Product, 2: ProductCategory, 3: list<Supplier>, 4: list<SupplierProduct>}

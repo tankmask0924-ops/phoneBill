@@ -32,7 +32,7 @@ export interface Order {
   supplier_name: string | null
   supplier_product_id: number | null
   supplier_product_name: string | null
-  /** pending / processing / abnormal / timeout / held（等待处理，押单）/ success / failed */
+  /** pending / processing / abnormal / timeout / held（等待处理，压单）/ success / failed */
   status: string
   /** 列表标「异常」：已转异常，或还在充值中但上游返回不明确 */
   abnormal: boolean
@@ -62,7 +62,7 @@ export interface OrderSummary {
   abnormal_count: number
   /** 其中超时的 */
   timeout_count: number
-  /** 其中等待处理（押单）的 */
+  /** 其中等待处理（压单）的 */
   held_count: number
   success_rate: string | null
   amount: string

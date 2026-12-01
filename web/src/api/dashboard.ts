@@ -30,7 +30,7 @@ export interface AdminTodos {
 export interface AdminOrderTodos {
   /** 异常订单（等人工处理）的数量 */
   abnormal_orders: number
-  /** 押单订单（等人工重新提交或置失败）的数量 */
+  /** 压单订单（等人工重新提交或置失败）的数量 */
   held_orders: number
 }
 

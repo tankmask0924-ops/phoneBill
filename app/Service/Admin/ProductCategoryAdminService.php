@@ -29,7 +29,7 @@ use Hyperf\HttpMessage\Exception\HttpException;
  * - 还有平台商品在用的分类不能删除；
  * - 号码限制（0 都表示不限）：周期（自然日）内同一号码最多充几单（所有商户合计、所有状态都算），同时最多几单在充值中，
  *   下单时在 OrderService 里检查；
- * - 押单（hold_orders）：开启后这个分类下的订单供应商明确失败就转押单，不换下一家、不退款，人工重新提交或置失败
+ * - 压单（hold_orders）：开启后这个分类下的订单供应商明确失败就转压单，不换下一家、不退款，人工重新提交或置失败
  *   （OrderProcessService）。关掉后已经押着的单不动，之后失败的按正常规则换下一家。
  */
 class ProductCategoryAdminService extends AbstractService
@@ -175,7 +175,7 @@ class ProductCategoryAdminService extends AbstractService
     private function holdOrders(mixed $value): bool
     {
         if (! in_array($value, [true, false, 0, 1, '0', '1'], true)) {
-            throw new HttpException(422, '押单开关只能是开或关');
+            throw new HttpException(422, '压单开关只能是开或关');
         }
 
         return (bool) $value;

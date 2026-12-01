@@ -86,7 +86,7 @@ class ProductCategoryDao extends AbstractDao
     }
 
     /**
-     * 这个平台商品（含已删除的）所在的分类开没开押单。每次供应商明确失败时现查，改了开关立即生效。
+     * 这个平台商品（含已删除的）所在的分类开没开压单。每次供应商明确失败时现查，改了开关立即生效。
      */
     public function holdsOrdersForProduct(int $productId): bool
     {

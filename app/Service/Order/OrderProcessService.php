@@ -40,7 +40,7 @@ use Throwable;
  * - 同一时间一个订单最多只有一次「处理中」的提交，结果没出来之前绝不换供应商（防重复充值）；
  * - 所有状态变更都是带条件的更新，回调、查单、人工操作同时到达也只生效一次；
  * - 退款和订单改为失败在同一个事务里；异步任务一律在事务提交后再推；
- * - 商品分类开了押单的，供应商明确失败就转押单（Order::STATUS_HELD），不换下一家、不退款，人工重新提交或置失败（见 hold()）。
+ * - 商品分类开了压单的，供应商明确失败就转压单（Order::STATUS_HELD），不换下一家、不退款，人工重新提交或置失败（见 hold()）。
  */
 class OrderProcessService extends AbstractService
 {
@@ -163,7 +163,7 @@ class OrderProcessService extends AbstractService
                 if ($order->status !== Order::STATUS_PROCESSING) {
                     return;
                 }
-                // 押单分类：第一家失败就押着，不换下一家
+                // 压单分类：第一家失败就押着，不换下一家
                 if ($this->hold($order, Order::STATUS_PROCESSING, $result)) {
                     return;
                 }
@@ -253,12 +253,12 @@ class OrderProcessService extends AbstractService
                 }
                 $status = $this->orderDao->find($attempt->order_id)?->status;
                 if ($status === Order::STATUS_TIMEOUT) {
-                    // 超时的单上游明确失败：不再换供应商，直接退款并通知商户（还有别的提交没出结果的等它）；押单分类转押单
+                    // 超时的单上游明确失败：不再换供应商，直接退款并通知商户（还有别的提交没出结果的等它）；压单分类转压单
                     if ($order !== null && ! $this->attemptDao->hasProcessingForOrder($order->id) && ! $this->hold($order, Order::STATUS_TIMEOUT, $result)) {
                         $this->fail($order, [Order::STATUS_TIMEOUT], '超时后上游返回失败' . ($result->message ? "：{$result->message}" : ''));
                     }
                 } elseif ($resubmitOnFailure && $status === Order::STATUS_PROCESSING) {
-                    // 异常订单交给人工，不再自动换供应商；押单分类转押单，也不换
+                    // 异常订单交给人工，不再自动换供应商；压单分类转压单，也不换
                     if ($order === null || ! $this->hold($order, Order::STATUS_PROCESSING, $result)) {
                         $this->dispatcher->submit($attempt->order_id);
                     }
@@ -345,7 +345,7 @@ class OrderProcessService extends AbstractService
     }
 
     /**
-     * 人工确认失败（只用于异常、超时、押单订单）：还在处理中的提交一并置为失败，订单失败并退款。
+     * 人工确认失败（只用于异常、超时、压单订单）：还在处理中的提交一并置为失败，订单失败并退款。
      */
     public function confirmFailed(Order $order, string $note): bool
     {
@@ -641,7 +641,7 @@ class OrderProcessService extends AbstractService
             // 还有别的提交没出结果，等它
             return true;
         }
-        // 上游没收到这笔单，等于明确失败：押单分类转押单，不退款
+        // 上游没收到这笔单，等于明确失败：压单分类转压单，不退款
         if ($this->hold($order, Order::STATUS_ABNORMAL, $result)) {
             return true;
         }
@@ -684,11 +684,11 @@ class OrderProcessService extends AbstractService
     }
 
     /**
-     * 押单：订单的商品分类开了押单（现查，改了开关立即生效），供应商明确失败后订单从 $from 转为押单，
+     * 压单：订单的商品分类开了压单（现查，改了开关立即生效），供应商明确失败后订单从 $from 转为压单，
      * 不换下一家、不退款、不通知商户，等人工重新提交（OrderAdminService::resupply()）或置失败。人工处理单标记一并取消。
      * 还有别的提交在处理中时不押，等它的结果（也不换下一家）。
      *
-     * @return bool true = 押单分类，已押单或在等别的提交（调用方不要再换供应商 / 退款）；false = 不押单，按正常规则处理
+     * @return bool true = 压单分类，已压单或在等别的提交（调用方不要再换供应商 / 退款）；false = 不压单，按正常规则处理
      */
     private function hold(Order $order, string $from, RechargeResult $result): bool
     {
@@ -699,7 +699,7 @@ class OrderProcessService extends AbstractService
             return true;
         }
         if ($this->orderDao->transition($order->id, [$from], Order::STATUS_HELD, ['manual_only' => false])) {
-            $this->logger()->warning('供应商明确失败，押单分类订单转押单，等人工处理', [
+            $this->logger()->warning('供应商明确失败，压单分类订单转压单，等人工处理', [
                 'order_id' => $order->id,
                 'from' => $from,
                 'message' => $result->message,

@@ -63,8 +63,8 @@ class Order extends Model
     public const STATUS_TIMEOUT = 'timeout';
 
     /**
-     * 押单：分类开了押单（ProductCategory::$hold_orders），供应商明确失败后不换下一家、不退款，押着等人工重新提交或置失败。
-     * 押单时没有处理中的提交；商户看到的是充值中，不通知商户。
+     * 压单：分类开了压单（ProductCategory::$hold_orders），供应商明确失败后不换下一家、不退款，押着等人工重新提交或置失败。
+     * 压单时没有处理中的提交；商户看到的是充值中，不通知商户。
      */
     public const STATUS_HELD = 'held';
 

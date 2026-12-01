@@ -135,7 +135,7 @@ onMounted(async () => {
           <span :class="{ muted: limitText(row as ProductCategory) === '不限' }">{{ limitText(row as ProductCategory) }}</span>
         </template>
       </el-table-column>
-      <el-table-column label="押单" width="80" align="center">
+      <el-table-column label="压单" width="80" align="center">
         <template #default="{ row }">
           <el-tag v-if="row.hold_orders" type="warning" size="small">开启</el-tag>
           <span v-else class="muted">关闭</span>
@@ -179,10 +179,10 @@ onMounted(async () => {
         <el-input v-model="form.remark" type="textarea" :rows="2" maxlength="255" show-word-limit placeholder="选填，商户后台「可下单商品」里作为「商品说明」显示给商户" />
       </el-form-item>
 
-      <div class="section-title">押单</div>
-      <el-form-item label="开启押单">
+      <div class="section-title">压单</div>
+      <el-form-item label="开启压单">
         <el-switch v-model="form.hold_orders" />
-        <span class="hint">开启后，供应商明确失败就押单：不换下一家、不退款，由人工重新提交或置失败</span>
+        <span class="hint">开启后，供应商明确失败就压单：不换下一家、不退款，由人工重新提交或置失败</span>
       </el-form-item>
 
       <div class="section-title">
