@@ -74,6 +74,13 @@ docker exec pb php bin/hyperf.php segment:import docs/t_sys_phone.xlsx --only-ne
 docker exec pb php bin/hyperf.php segment:import docs/t_sys_phone.xlsx --only-new
 ```
 
+在服务器上更新号段库用 `deploy/update-segments.sh`：把 xlsx 复制进容器，先试运行显示统计，确认后按号段覆盖写入并清号段缓存（容器名不是 `pb` 时加 `CONTAINER=xxx`，`-y` 跳过确认）。
+会改已有号段的省份 / 运营商，执行前先备份 `mobile_segments` 表。老格式的 .xls（多个工作表、每表最多 65536 行）要先合并转成单个 xlsx。
+
+```bash
+bash deploy/update-segments.sh /path/to/segments.xlsx
+```
+
 商品每日统计（成功率、耗时）每天 3 点自动算前一天；人工处理完异常订单、或补历史数据时重算：
 
 ```bash
