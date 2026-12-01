@@ -144,6 +144,7 @@ class OrderControllerTest extends HttpTestCase
             'processing_count' => 1,
             'abnormal_count' => 0,
             'timeout_count' => 0,
+            'held_count' => 0,
             'success_rate' => '66.66',
             'amount' => '199.00',
             'cost' => '196.00',

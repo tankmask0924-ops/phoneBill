@@ -239,23 +239,23 @@ class OrderDao extends AbstractDao
     }
 
     /**
-     * 这个平台商品还有没有没出结果的订单（等待中、充值中、异常、超时），删除商品前检查。
+     * 这个平台商品还有没有没出结果的订单（等待中、充值中、异常、超时、押单），删除商品前检查。
      */
     public function hasUnfinishedForProduct(int $productId): bool
     {
         return $this->newQuery()
-            ->whereIn('status', [Order::STATUS_PENDING, Order::STATUS_PROCESSING, Order::STATUS_ABNORMAL, Order::STATUS_TIMEOUT])
+            ->whereIn('status', Order::UNFINISHED)
             ->where('product_id', $productId)
             ->exists();
     }
 
     /**
-     * 这个商户还有没有没出结果的订单（等待中、充值中、异常、超时），删除商户前检查。
+     * 这个商户还有没有没出结果的订单（等待中、充值中、异常、超时、押单），删除商户前检查。
      */
     public function hasUnfinishedForMerchant(int $merchantId): bool
     {
         return $this->newQuery()
-            ->whereIn('status', [Order::STATUS_PENDING, Order::STATUS_PROCESSING, Order::STATUS_ABNORMAL, Order::STATUS_TIMEOUT])
+            ->whereIn('status', Order::UNFINISHED)
             ->where('merchant_id', $merchantId)
             ->exists();
     }

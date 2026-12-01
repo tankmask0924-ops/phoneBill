@@ -6,7 +6,7 @@ import { type AdminOrderTodos, type AdminTodos, dashboardApi } from '@/api/dashb
 const NOTIFIED_KEY = 'phone-bill-admin-todo:notified'
 
 /**
- * 待办数量：待审批加款、待审核付款账号（funding.view）；异常订单（order.view，只显示角标和首页卡片，不弹提醒）。
+ * 待办数量：待审批加款、待审核付款账号（funding.view）；异常订单、押单订单（order.view，只显示角标和首页卡片，不弹提醒）。
  * 首页卡片、菜单角标、右下角提醒共用，layout/todoReminder.ts 每分钟刷新一次。
  */
 export const useTodoStore = defineStore('phone-bill-admin-todo', () => {
@@ -18,9 +18,11 @@ export const useTodoStore = defineStore('phone-bill-admin-todo', () => {
   const orderTodos = ref<AdminOrderTodos | null>(null)
   /** 异常订单数，显示在「异常订单」菜单角标上 */
   const abnormalCount = computed(() => orderTodos.value?.abnormal_orders ?? 0)
+  /** 押单订单数，显示在「押单订单」菜单角标上 */
+  const heldCount = computed(() => orderTodos.value?.held_orders ?? 0)
   let pendingOrders: Promise<AdminOrderTodos> | null = null
 
-  /** 同 refresh()，查异常订单数 */
+  /** 同 refresh()，查异常订单数、押单订单数 */
   async function refreshOrders(silent = false): Promise<AdminOrderTodos> {
     pendingOrders ??= dashboardApi.orderTodos(silent).finally(() => {
       pendingOrders = null
@@ -66,5 +68,5 @@ export const useTodoStore = defineStore('phone-bill-admin-todo', () => {
     setNotified(null)
   }
 
-  return { todos, total, refresh, orderTodos, abnormalCount, refreshOrders, notified, setNotified, reset }
+  return { todos, total, refresh, orderTodos, abnormalCount, heldCount, refreshOrders, notified, setNotified, reset }
 })

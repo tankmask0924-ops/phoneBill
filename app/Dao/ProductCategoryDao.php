@@ -12,6 +12,7 @@ declare(strict_types=1);
 
 namespace App\Dao;
 
+use App\Model\Product;
 use App\Model\ProductCategory;
 
 class ProductCategoryDao extends AbstractDao
@@ -82,5 +83,18 @@ class ProductCategoryDao extends AbstractDao
         }
 
         return $this->newQuery()->whereIn('id', $ids)->pluck('name', 'id')->all();
+    }
+
+    /**
+     * 这个平台商品（含已删除的）所在的分类开没开押单。每次供应商明确失败时现查，改了开关立即生效。
+     */
+    public function holdsOrdersForProduct(int $productId): bool
+    {
+        $categoryId = Product::withTrashed()->where('id', $productId)->value('category_id');
+        if ($categoryId === null) {
+            return false;
+        }
+
+        return (bool) $this->newQuery()->where('id', (int) $categoryId)->value('hold_orders');
     }
 }

@@ -72,6 +72,13 @@ onMounted(async () => {
         </el-statistic>
       </el-card>
     </el-col>
+    <el-col v-if="canViewOrderTodos" :span="6">
+      <el-card shadow="hover" class="todo" @click="router.push('/order/held')">
+        <el-statistic title="押单订单" :value="todoStore.heldCount" :value-style="todoStyle(todoStore.heldCount)">
+          <template #suffix><span class="todo-link">去处理 ›</span></template>
+        </el-statistic>
+      </el-card>
+    </el-col>
     <el-col v-if="canViewTodos" :span="6">
       <el-card shadow="hover" class="todo" @click="openFunding('requests')">
         <el-statistic title="待审批加款" :value="todos?.pending_funding_requests ?? 0" :value-style="todoStyle(todos?.pending_funding_requests)">

@@ -29,8 +29,9 @@ import {
 import { usePermissionStore } from '@/stores/permission'
 import { useTodoStore } from '@/stores/todo'
 
-/** 异常订单页：固定只看 abnormal */
-const props = defineProps<{ abnormal?: boolean }>()
+/** 异常订单页固定只看 abnormal，押单订单页固定只看 held */
+const props = defineProps<{ abnormal?: boolean; held?: boolean }>()
+const fixedStatus = computed(() => (props.abnormal ? 'abnormal' : props.held ? 'held' : null))
 
 const permission = usePermissionStore()
 const canManage = computed(() => permission.can('order.manage'))
@@ -50,12 +51,12 @@ type Filters = {
   dates: [string, string] | null
 }
 
-/** 日期范围拆成 created_from / created_to；异常订单页固定状态 */
+/** 日期范围拆成 created_from / created_to；异常、押单订单页固定状态 */
 function toParams(params: Record<string, unknown>): Record<string, unknown> {
   const { dates, ...rest } = params as Record<string, unknown> & { dates?: [string, string] }
   const result: Record<string, unknown> = dates ? { ...rest, created_from: dates[0], created_to: dates[1] } : rest
-  if (props.abnormal) {
-    result.status = 'abnormal'
+  if (fixedStatus.value) {
+    result.status = fixedStatus.value
   }
   return result
 }
@@ -69,8 +70,8 @@ const list = usePagedList<Order, Filters>(
       summary.value = result.summary
       return result
     }),
-  // 异常订单页不限时间：异常订单不管多久都要处理
-  { keyword: '', batch_no: '', source: '', mobile: '', merchant_id: '', supplier_id: '', status: '', operator: '', province: '', face_value: '', dates: props.abnormal ? null : recentDays() },
+  // 异常、押单订单页不限时间：不管多久都要处理
+  { keyword: '', batch_no: '', source: '', mobile: '', merchant_id: '', supplier_id: '', status: '', operator: '', province: '', face_value: '', dates: fixedStatus.value ? null : recentDays() },
   20,
 )
 const { rows, total, page, perPage, loading, filters } = list
@@ -191,6 +192,8 @@ async function query() {
     next = '订单已失败并退款，会通知商户。'
   } else if (result.status === 'timeout') {
     next = '订单仍是超时，上游出结果后会自动处理，也可以到供应商后台核实后人工处理。'
+  } else if (result.status === 'held') {
+    next = '订单是押单：供应商明确失败后没有换下一家、没有退款。可以「重新提交」给供应商，或「置为失败并退款」。'
   } else if (result.status === 'processing' && result.query_results.some((r) => r.applied && r.status === 'failed')) {
     next = '上游确认失败，已在排队换下一个供应商重新提交，稍后点「刷新」看结果；没有其他供应商可换时会失败退款并通知商户。'
   } else if (result.status === 'abnormal') {
@@ -280,7 +283,7 @@ const notifyEffects = computed(() => {
     return []
   }
   const count = (statuses: string[]) => notifyOrders.value.filter((o) => statuses.includes(o.status)).length
-  const unfinished = count(['pending', 'processing', 'abnormal', 'timeout'])
+  const unfinished = count(['pending', 'processing', 'abnormal', 'timeout', 'held'])
   const lines: string[] = []
   if (result === 'success') {
     if (unfinished) lines.push(`${unfinished} 笔没出结果的改为成功（按最后一次提交的供应商和成本记账），不动余额`)
@@ -383,7 +386,7 @@ function rowClass({ row }: { row: Order }): string {
   return row.abnormal ? 'abnormal-row' : ''
 }
 
-// ---- 手动补单 ----
+// ---- 手动补单（押单订单叫「重新提交」）----
 const resupplyVisible = ref(false)
 const resupplyOptions = ref<ResupplyOption[]>([])
 const resupplyForm = ref<{ supplier_product_id: number | undefined; remark: string }>({ supplier_product_id: undefined, remark: '' })
@@ -394,8 +397,8 @@ async function openResupply() {
     ElMessage.warning('这笔订单现在没有能走的供应商商品（可能都下架、停用或在维护）')
     return
   }
-  // 默认选还没试过的第一个，都试过就选第一个
-  const first = resupplyOptions.value.find((o) => !o.tried) ?? resupplyOptions.value[0]
+  // 押单订单默认选第一家；其他默认选还没试过的第一个，都试过就选第一个
+  const first = detail.value!.status === 'held' ? resupplyOptions.value[0] : (resupplyOptions.value.find((o) => !o.tried) ?? resupplyOptions.value[0])
   resupplyForm.value = { supplier_product_id: first.supplier_product_id, remark: '' }
   resupplyVisible.value = true
 }
@@ -407,7 +410,38 @@ async function resupply() {
     return
   }
   resupplyVisible.value = false
-  await act(() => orderApi.resupply(detail.value!.id, spId, remark.trim()), '已补单，正在提交给供应商，稍后点「刷新」看结果')
+  const label = detail.value!.status === 'held' ? '已重新提交' : '已补单'
+  await act(() => orderApi.resupply(detail.value!.id, spId, remark.trim()), `${label}，正在提交给供应商，稍后点「刷新」看结果`)
+}
+
+/** 批量重新提交勾选的押单订单：每笔提交给它现在能走的第一家供应商 */
+async function batchResupply() {
+  const orders = selected.value
+  const notHeld = orders.filter((o) => o.status !== 'held').length
+  const remark = await askRemark(
+    `批量重新提交（${orders.length} 笔）`,
+    `勾选的押单订单会重新提交给各自现在能走的第一家供应商（同一笔订单，不重复扣款），再失败会继续押单。${notHeld ? `其中 ${notHeld} 笔不是押单，会跳过。` : ''}请填写备注：`,
+  )
+  if (!remark) {
+    return
+  }
+  acting.value = true
+  let outcome
+  try {
+    outcome = await orderApi.batchResupply(orders.map((o) => o.id), remark)
+    await reload()
+  } finally {
+    acting.value = false
+  }
+  if (outcome.failures.length === 0) {
+    ElMessage.success(`已重新提交 ${outcome.succeeded} 笔，稍后刷新看结果`)
+    return
+  }
+  const lines = outcome.failures.map((f) => `${f.order_no ?? f.id}：${f.message}`)
+  await ElMessageBox.alert([`已提交 ${outcome.succeeded} 笔，没提交成 ${outcome.failures.length} 笔：`, ...lines].join('\n'), '批量重新提交', {
+    type: 'warning',
+    customStyle: { whiteSpace: 'pre-line' },
+  }).catch(() => undefined)
 }
 
 /** 只重新读取详情，看处理进度和耗时 */
@@ -436,6 +470,14 @@ onMounted(async () => {
       show-icon
       class="tip-bar"
       title="两种情况会进这里：① 提交给供应商时接口异常（标「人工」）：上游回调或在详情里点「向供应商查单」拿到明确成功的，自动改成功并通知商户，明确失败的自动换下一个供应商（定时查单只记录）；人工置为成功 / 失败后会按同样的结果自动「手动回调」商户；② 下单超过 2 小时还没提交出去的。上游确认没有充上的，可以「手动补单」重新提交（同一笔订单，不重复扣款）。已提交、超过 2 小时没结果的是「超时」订单，不在这里：上游成功自动改成功，失败自动退款，都会通知商户。"
+    />
+    <el-alert
+      v-if="props.held"
+      type="warning"
+      :closable="false"
+      show-icon
+      class="tip-bar"
+      title="商品分类开了「押单」的订单，供应商明确失败后会进这里：不换下一家、不退款，商户看到的是充值中。可以「重新提交」给供应商（同一笔订单，不重复扣款，再失败继续押单；勾选后可批量提交给各自的第一家），或「置为失败并退款」（会通知商户）。"
     />
     <el-form inline @submit.prevent="list.search">
       <el-form-item>
@@ -469,7 +511,7 @@ onMounted(async () => {
           <el-option v-for="s in options.suppliers" :key="s.id" :label="s.name" :value="s.id" />
         </el-select>
       </el-form-item>
-      <el-form-item v-if="!props.abnormal">
+      <el-form-item v-if="!fixedStatus">
         <el-select v-model="filters.status" placeholder="状态" clearable style="width: 120px">
           <el-option v-for="o in toOptions(orderStatusLabels)" :key="o.value" v-bind="o" />
         </el-select>
@@ -494,7 +536,7 @@ onMounted(async () => {
           v-model="filters.dates"
           type="daterange"
           value-format="YYYY-MM-DD"
-          :start-placeholder="props.abnormal ? '下单开始' : '默认最近 7 天'"
+          :start-placeholder="fixedStatus ? '下单开始' : '默认最近 7 天'"
           end-placeholder="下单结束"
           style="width: 240px"
         />
@@ -516,10 +558,13 @@ onMounted(async () => {
         <el-button v-if="canManage" type="primary" plain :disabled="selected.length === 0" @click="openNotify(selected, false)">
           批量手动回调{{ selected.length ? `（${selected.length}）` : '' }}
         </el-button>
+        <el-button v-if="canManage && props.held" type="warning" plain :disabled="selected.length === 0" @click="batchResupply">
+          批量重新提交{{ selected.length ? `（${selected.length}）` : '' }}
+        </el-button>
       </el-form-item>
     </el-form>
 
-    <div v-if="!props.abnormal && summary" class="summary">
+    <div v-if="!fixedStatus && summary" class="summary">
       <div class="summary-item">
         <div class="summary-label">订单数</div>
         <div class="summary-value">{{ summary.order_count }}</div>
@@ -527,6 +572,7 @@ onMounted(async () => {
           成功 {{ summary.success_count }} · 失败 {{ summary.failed_count }} · 处理中 {{ summary.processing_count }}
           <span v-if="summary.abnormal_count" class="loss">（异常 {{ summary.abnormal_count }}）</span>
           <span v-if="summary.timeout_count" class="warn">（超时 {{ summary.timeout_count }}）</span>
+          <span v-if="summary.held_count" class="loss">（押单 {{ summary.held_count }}）</span>
         </div>
       </div>
       <div class="summary-item">
@@ -632,12 +678,11 @@ onMounted(async () => {
         <div class="actions">
           <el-button @click="refreshDetail">刷新</el-button>
           <el-button v-if="canManage && detail.attempts.length" @click="query">向供应商查单</el-button>
-          <template v-if="canManage && (detail.status === 'abnormal' || detail.status === 'timeout')">
-            <el-button type="success" @click="confirmSuccess">置为成功</el-button>
-            <el-button type="danger" @click="confirmFailed">置为失败并退款</el-button>
-          </template>
+          <el-button v-if="canManage && (detail.status === 'abnormal' || detail.status === 'timeout')" type="success" @click="confirmSuccess">置为成功</el-button>
+          <el-button v-if="canManage && ['abnormal', 'timeout', 'held'].includes(detail.status)" type="danger" @click="confirmFailed">置为失败并退款</el-button>
           <el-button v-if="canReverse && detail.status === 'success'" type="danger" plain @click="reverse">冲正</el-button>
           <el-button v-if="canManage && (detail.status === 'abnormal' || detail.status === 'timeout')" type="primary" plain @click="openResupply">手动补单</el-button>
+          <el-button v-if="canManage && detail.status === 'held'" type="primary" @click="openResupply">重新提交</el-button>
           <el-button v-if="canManage" type="primary" plain @click="openNotify([detail], true)">手动回调</el-button>
         </div>
 
@@ -777,8 +822,11 @@ onMounted(async () => {
     </template>
   </el-dialog>
 
-  <el-dialog v-model="resupplyVisible" title="手动补单" width="620px">
-    <el-alert type="warning" :closable="false" show-icon class="warning">
+  <el-dialog v-model="resupplyVisible" :title="detail?.status === 'held' ? '重新提交' : '手动补单'" width="620px">
+    <el-alert v-if="detail?.status === 'held'" type="info" :closable="false" show-icon class="warning">
+      押单订单之前的提交都是供应商明确失败，重新提交会把这笔订单（同一个订单号、不重复扣款）提交给下面选的供应商商品，再失败会继续押单。
+    </el-alert>
+    <el-alert v-else type="warning" :closable="false" show-icon class="warning">
       补单会把这笔订单（同一个订单号、不重复扣款）重新提交给下面选的供应商商品。
       <b>请先到上游后台确认原来的提交确实没有充上</b>，否则会重复充值。原来还在处理中的提交会记为「人工确认上游未成功」。
     </el-alert>
@@ -799,7 +847,7 @@ onMounted(async () => {
     </el-form>
     <template #footer>
       <el-button @click="resupplyVisible = false">取消</el-button>
-      <el-button type="primary" @click="resupply">确认补单</el-button>
+      <el-button type="primary" @click="resupply">{{ detail?.status === 'held' ? '确认提交' : '确认补单' }}</el-button>
     </template>
   </el-dialog>
 </template>

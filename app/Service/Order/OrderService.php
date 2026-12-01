@@ -41,7 +41,7 @@ use Hyperf\Logger\LoggerFactory;
 class OrderService extends AbstractService
 {
     /** 还没出结果的状态，重复充值拦截看这些 */
-    public const IN_PROGRESS = [Order::STATUS_PENDING, Order::STATUS_PROCESSING, Order::STATUS_ABNORMAL, Order::STATUS_TIMEOUT];
+    public const IN_PROGRESS = Order::UNFINISHED;
 
     #[Inject]
     protected OrderDao $orderDao;

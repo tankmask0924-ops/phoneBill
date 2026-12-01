@@ -82,14 +82,15 @@ class DashboardAdminService extends AbstractService
     }
 
     /**
-     * 订单待办：异常订单（等人工处理）的数量，实时查。
+     * 订单待办：异常订单、押单订单（都等人工处理）的数量，实时查。
      *
-     * @return array{abnormal_orders: int}
+     * @return array{abnormal_orders: int, held_orders: int}
      */
     public function orderTodos(): array
     {
         return [
             'abnormal_orders' => $this->orderDao->newQuery()->where('status', Order::STATUS_ABNORMAL)->count(),
+            'held_orders' => $this->orderDao->newQuery()->where('status', Order::STATUS_HELD)->count(),
         ];
     }
 

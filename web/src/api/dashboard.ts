@@ -30,6 +30,8 @@ export interface AdminTodos {
 export interface AdminOrderTodos {
   /** 异常订单（等人工处理）的数量 */
   abnormal_orders: number
+  /** 押单订单（等人工重新提交或置失败）的数量 */
+  held_orders: number
 }
 
 /** 经营统计：GET /admin/dashboard/stats，汇总省份统计、省份商品统计两张日表（每小时整点重算当天），需要 order.view */

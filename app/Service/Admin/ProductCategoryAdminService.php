@@ -28,7 +28,9 @@ use Hyperf\HttpMessage\Exception\HttpException;
  * - 分类不多，列表不分页，按排序值、id 排；
  * - 还有平台商品在用的分类不能删除；
  * - 号码限制（0 都表示不限）：周期（自然日）内同一号码最多充几单（所有商户合计、所有状态都算），同时最多几单在充值中，
- *   下单时在 OrderService 里检查。
+ *   下单时在 OrderService 里检查；
+ * - 押单（hold_orders）：开启后这个分类下的订单供应商明确失败就转押单，不换下一家、不退款，人工重新提交或置失败
+ *   （OrderProcessService）。关掉后已经押着的单不动，之后失败的按正常规则换下一家。
  */
 class ProductCategoryAdminService extends AbstractService
 {
@@ -60,7 +62,7 @@ class ProductCategoryAdminService extends AbstractService
     }
 
     /**
-     * @param array<string, mixed> $data name / sort / mobile_limit_days / mobile_limit_orders / mobile_limit_processing / remark
+     * @param array<string, mixed> $data name / sort / mobile_limit_days / mobile_limit_orders / mobile_limit_processing / hold_orders / remark
      * @return array<string, mixed>
      */
     public function create(AdminUser $operator, array $data, ?string $ip): array
@@ -69,6 +71,7 @@ class ProductCategoryAdminService extends AbstractService
         $category = $this->categoryDao->create([
             'name' => $name,
             'sort' => $this->sort($data['sort'] ?? 0),
+            'hold_orders' => $this->holdOrders($data['hold_orders'] ?? false),
             'remark' => $this->remark($data['remark'] ?? null),
         ] + $this->mobileLimits($data, null));
         $after = $this->format($category, 0);
@@ -92,6 +95,9 @@ class ProductCategoryAdminService extends AbstractService
         }
         if (array_key_exists('sort', $data)) {
             $attrs['sort'] = $this->sort($data['sort']);
+        }
+        if (array_key_exists('hold_orders', $data)) {
+            $attrs['hold_orders'] = $this->holdOrders($data['hold_orders']);
         }
         if (array_key_exists('remark', $data)) {
             $attrs['remark'] = $this->remark($data['remark']);
@@ -166,6 +172,15 @@ class ProductCategoryAdminService extends AbstractService
         return (int) $value;
     }
 
+    private function holdOrders(mixed $value): bool
+    {
+        if (! in_array($value, [true, false, 0, 1, '0', '1'], true)) {
+            throw new HttpException(422, '押单开关只能是开或关');
+        }
+
+        return (bool) $value;
+    }
+
     /**
      * 号码限制：传了哪项改哪项（新建时没传的为 0）。周期和次数要么都设、要么都不设。
      *
@@ -209,6 +224,7 @@ class ProductCategoryAdminService extends AbstractService
             'mobile_limit_days' => $c->mobile_limit_days ?? 0,
             'mobile_limit_orders' => $c->mobile_limit_orders ?? 0,
             'mobile_limit_processing' => $c->mobile_limit_processing ?? 0,
+            'hold_orders' => (bool) $c->hold_orders,
             'remark' => $c->remark,
             'product_count' => $productCount,
             'created_at' => $c->created_at?->toDateTimeString(),

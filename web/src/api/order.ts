@@ -32,7 +32,7 @@ export interface Order {
   supplier_name: string | null
   supplier_product_id: number | null
   supplier_product_name: string | null
-  /** pending / processing / abnormal / timeout / success / failed */
+  /** pending / processing / abnormal / timeout / held（押单）/ success / failed */
   status: string
   /** 列表标「异常」：已转异常，或还在充值中但上游返回不明确 */
   abnormal: boolean
@@ -56,12 +56,14 @@ export interface OrderSummary {
   order_count: number
   success_count: number
   failed_count: number
-  /** 充值中、等待中、异常、超时 */
+  /** 充值中、等待中、异常、超时、押单 */
   processing_count: number
   /** 其中已转异常的 */
   abnormal_count: number
   /** 其中超时的 */
   timeout_count: number
+  /** 其中押单的 */
+  held_count: number
   success_rate: string | null
   amount: string
   cost: string
@@ -161,6 +163,8 @@ export const orderApi = {
   /** 手动补单：同一笔订单重新提交给指定的供应商商品 */
   resupply: (id: number, supplierProductId: number, remark: string) =>
     http.post<OrderDetail>(`/admin/orders/${id}/resupply`, { supplier_product_id: supplierProductId, remark }),
+  /** 批量重新提交押单订单：每笔提交给它现在能走的第一家供应商，failures 是没提交成的 */
+  batchResupply: (ids: number[], remark: string) => http.post<BatchNotifyResult>('/admin/orders/batch-resupply', { ids, remark }),
 }
 
 /**

@@ -1,4 +1,4 @@
-import { Bell, Box, CircleClose, CreditCard, DataLine, Document, Folder, Goods, HomeFilled, Key, List, Lock, Money, OfficeBuilding, Picture, Search, Setting, Shop, ShoppingBag, Tickets, Tools, UserFilled, Wallet, Warning } from '@element-plus/icons-vue'
+import { Bell, Box, CircleClose, CreditCard, DataLine, Document, Folder, Goods, HomeFilled, Key, List, Lock, Money, OfficeBuilding, Picture, Search, Setting, Shop, ShoppingBag, Tickets, Timer, Tools, UserFilled, Wallet, Warning } from '@element-plus/icons-vue'
 import type { MenuItem } from '@/types'
 
 /** permission 对应后端 #[RequiresPermission] 的查看权限，没有权限的菜单不显示 */
@@ -11,6 +11,7 @@ export const menus: MenuItem[] = [
     children: [
       { path: '/order/orders', title: '订单', icon: Tickets, permission: 'order.view' },
       { path: '/order/abnormal', title: '异常订单', icon: Warning, permission: 'order.view' },
+      { path: '/order/held', title: '押单订单', icon: Timer, permission: 'order.view' },
     ],
   },
   {

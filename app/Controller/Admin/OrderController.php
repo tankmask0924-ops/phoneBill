@@ -150,6 +150,18 @@ class OrderController extends AbstractController
         return $this->orderAdminService->resupply($this->admin(), $id, $this->request->input('supplier_product_id'), $this->request->input('remark'), $this->clientIp());
     }
 
+    /**
+     * 批量重新提交押单订单，每笔提交给它现在能走的第一家供应商。
+     */
+    #[Middleware(AdminAuthMiddleware::class)]
+    #[Middleware(AdminPermissionMiddleware::class)]
+    #[RequiresPermission('order.manage')]
+    #[PostMapping(path: 'batch-resupply')]
+    public function batchResupply(): array
+    {
+        return $this->orderAdminService->batchResupply($this->admin(), $this->request->input('ids'), $this->request->input('remark'), $this->clientIp());
+    }
+
     private function admin(): AdminUser
     {
         /* @var AdminUser */

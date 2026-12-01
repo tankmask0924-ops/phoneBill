@@ -54,7 +54,7 @@ class MerchantPortalService extends AbstractService
 
     /** 商户看到的状态 → 实际的订单状态 */
     private const STATUS_FILTER = [
-        'processing' => [Order::STATUS_PENDING, Order::STATUS_PROCESSING, Order::STATUS_ABNORMAL, Order::STATUS_TIMEOUT],
+        'processing' => Order::UNFINISHED,
         'success' => [Order::STATUS_SUCCESS],
         'failed' => [Order::STATUS_FAILED],
     ];

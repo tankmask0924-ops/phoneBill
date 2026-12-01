@@ -75,6 +75,7 @@ export const orderStatusLabels: LabelMap = {
   processing: { label: '充值中', type: 'primary' },
   abnormal: { label: '异常', type: 'danger' },
   timeout: { label: '超时', type: 'warning' },
+  held: { label: '押单', type: 'danger' },
   success: { label: '成功', type: 'success' },
   failed: { label: '失败（已退款）', type: 'warning' },
 }

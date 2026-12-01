@@ -62,10 +62,19 @@ class Order extends Model
     /** 提交后超时没结果：照常查单、收回调，上游成功就改成功，失败就直接退款（不再换供应商） */
     public const STATUS_TIMEOUT = 'timeout';
 
+    /**
+     * 押单：分类开了押单（ProductCategory::$hold_orders），供应商明确失败后不换下一家、不退款，押着等人工重新提交或置失败。
+     * 押单时没有处理中的提交；商户看到的是充值中，不通知商户。
+     */
+    public const STATUS_HELD = 'held';
+
     public const STATUS_SUCCESS = 'success';
 
     /** 失败，余额已退回 */
     public const STATUS_FAILED = 'failed';
+
+    /** 还没出结果的状态（重复充值拦截、号码限制、删除商户 / 商品前的检查都按这个算） */
+    public const UNFINISHED = [self::STATUS_PENDING, self::STATUS_PROCESSING, self::STATUS_ABNORMAL, self::STATUS_TIMEOUT, self::STATUS_HELD];
 
     /** 下单来源：开放接口 */
     public const SOURCE_API = 'api';
