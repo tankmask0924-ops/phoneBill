@@ -132,6 +132,18 @@ class OrderController extends AbstractController
         return $this->orderAdminService->batchManualNotify($this->admin(), $this->request->input('ids'), $this->request->input('result'), $this->request->input('remark'), $this->clientIp());
     }
 
+    /**
+     * 撤单：向上游申请撤单（没提交出去的直接失败退款），不受商品分类撤单开关限制。
+     */
+    #[Middleware(AdminAuthMiddleware::class)]
+    #[Middleware(AdminPermissionMiddleware::class)]
+    #[RequiresPermission('order.manage')]
+    #[PostMapping(path: '{id:\d+}/cancel')]
+    public function cancel(int $id): array
+    {
+        return $this->orderAdminService->cancel($this->admin(), $id, $this->request->input('remark'), $this->clientIp());
+    }
+
     #[Middleware(AdminAuthMiddleware::class)]
     #[Middleware(AdminPermissionMiddleware::class)]
     #[RequiresPermission('order.manage')]

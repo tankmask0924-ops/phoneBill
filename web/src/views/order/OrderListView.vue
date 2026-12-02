@@ -20,6 +20,9 @@ import type { OperatorCode } from '@/api/product'
 import {
   attemptStatusLabels,
   balanceTypeLabels,
+  cancelRecordStatusLabels,
+  cancelSourceLabels,
+  cancelStatusLabels,
   httpCallLabel,
   labelOf,
   notifyStatusLabels,
@@ -31,9 +34,11 @@ import {
 import { usePermissionStore } from '@/stores/permission'
 import { useTodoStore } from '@/stores/todo'
 
-/** 异常订单页固定只看 abnormal，等待处理页固定只看 held */
-const props = defineProps<{ abnormal?: boolean; held?: boolean }>()
+/** 异常订单页固定只看 abnormal，等待处理页固定只看 held，撤单订单页只看申请过撤单的 */
+const props = defineProps<{ abnormal?: boolean; held?: boolean; cancelled?: boolean }>()
 const fixedStatus = computed(() => (props.abnormal ? 'abnormal' : props.held ? 'held' : null))
+/** 这几个页面不限下单时间：不管多久都要能看到 */
+const unlimitedDates = computed(() => !!fixedStatus.value || !!props.cancelled)
 
 const permission = usePermissionStore()
 const canManage = computed(() => permission.can('order.manage'))
@@ -50,6 +55,8 @@ type Filters = {
   operator: string
   province: string
   face_value: number | ''
+  /** 撤单订单页按撤单状态筛 */
+  cancel_status: string
   dates: [string, string] | null
 }
 
@@ -59,6 +66,11 @@ function toParams(params: Record<string, unknown>): Record<string, unknown> {
   const result: Record<string, unknown> = dates ? { ...rest, created_from: dates[0], created_to: dates[1] } : rest
   if (fixedStatus.value) {
     result.status = fixedStatus.value
+  }
+  if (props.cancelled) {
+    result.cancel = 1
+  } else {
+    delete result.cancel_status
   }
   return result
 }
@@ -72,8 +84,21 @@ const list = usePagedList<Order, Filters>(
       summary.value = result.summary
       return result
     }),
-  // 异常、等待处理页不限时间：不管多久都要处理
-  { keyword: '', batch_no: '', source: '', mobile: '', merchant_id: '', supplier_id: '', status: '', operator: '', province: '', face_value: '', dates: fixedStatus.value ? null : recentDays() },
+  // 异常、等待处理、撤单订单页不限时间：不管多久都要处理
+  {
+    keyword: '',
+    batch_no: '',
+    source: '',
+    mobile: '',
+    merchant_id: '',
+    supplier_id: '',
+    status: '',
+    operator: '',
+    province: '',
+    face_value: '',
+    cancel_status: '',
+    dates: unlimitedDates.value ? null : recentDays(),
+  },
   20,
 )
 const { rows, total, page, perPage, loading, filters } = list
@@ -254,6 +279,33 @@ async function confirmFailed() {
   const remark = await askRemark('置为失败', `确认没有充值到账？订单将改为失败，退给商户 ${detail.value!.sale_price} 元，${notifyHint(true)}`)
   if (remark) {
     await confirmAndNotify('failed', remark)
+  }
+}
+
+/** 撤单：向上游申请撤单，没提交出去的直接失败退款；结果仍以上游为准 */
+async function cancelOrder() {
+  let remark: string
+  try {
+    const result = await ElMessageBox.prompt(
+      '会向上游申请撤掉这笔订单（还没提交出去、等待处理的直接失败退款）。撤单只是申请：上游失败会直接失败退款并通知商户（不换下一家），上游已经充上的照常成功。不受商品分类撤单开关限制。',
+      '撤单',
+      { type: 'warning', inputPlaceholder: '选填，撤单原因', inputValidator: (v) => !v || v.length <= 200 || '最多 200 字' },
+    )
+    remark = (result.value ?? '').trim()
+  } catch {
+    return
+  }
+  acting.value = true
+  try {
+    const result = await orderApi.cancel(detail.value!.id, remark)
+    detail.value = result.order
+    ElMessage.success(result.message)
+    await reload()
+  } catch {
+    // 撤单被拒：请求层已经提示了原因，刷新看撤单记录
+    detail.value = await orderApi.detail(detail.value!.id)
+  } finally {
+    acting.value = false
   }
 }
 
@@ -611,6 +663,14 @@ onMounted(async () => {
       class="tip-bar"
       title="商品分类开了「压单」的订单，供应商明确失败后会进这里：不换下一家、不退款，商户后台显示「等待处理」。可以「重新提交」给任意启用中的供应商商品（同一笔订单，不重复扣款，再失败继续等待处理；勾选同一面值的订单可以批量提交给同一个商品），或「置为失败并退款」（会通知商户）。"
     />
+    <el-alert
+      v-if="props.cancelled"
+      type="info"
+      :closable="false"
+      show-icon
+      class="tip-bar"
+      title="申请过撤单的订单（开放接口、商户后台、管理后台）。撤单中：已向上游申请撤单，上游失败直接失败退款并通知商户（不换下一家、不压单），上游已经充上的照常成功、记为撤单失败；充值通道不支持撤单、上游拒绝的也记为撤单失败，订单照常处理。详情里能看到每次撤单请求和上游的返回。"
+    />
     <el-form inline @submit.prevent="list.search">
       <el-form-item>
         <el-input v-model="filters.keyword" placeholder="平台 / 商户订单号、提交单号" clearable style="width: 220px" />
@@ -648,6 +708,11 @@ onMounted(async () => {
           <el-option v-for="o in toOptions(orderStatusLabels)" :key="o.value" v-bind="o" />
         </el-select>
       </el-form-item>
+      <el-form-item v-if="props.cancelled">
+        <el-select v-model="filters.cancel_status" placeholder="撤单状态" clearable style="width: 120px">
+          <el-option v-for="o in toOptions(cancelStatusLabels)" :key="o.value" v-bind="o" />
+        </el-select>
+      </el-form-item>
       <el-form-item>
         <el-select v-model="filters.operator" placeholder="运营商" clearable style="width: 90px">
           <el-option v-for="o in toOptions(operatorLabels)" :key="o.value" v-bind="o" />
@@ -668,7 +733,7 @@ onMounted(async () => {
           v-model="filters.dates"
           type="daterange"
           value-format="YYYY-MM-DD"
-          :start-placeholder="fixedStatus ? '下单开始' : '默认最近 7 天'"
+          :start-placeholder="unlimitedDates ? '下单开始' : '默认最近 7 天'"
           end-placeholder="下单结束"
           style="width: 240px"
         />
@@ -777,6 +842,7 @@ onMounted(async () => {
               <StatusTag :map="orderStatusLabels" :value="row.status" />
               <el-tag v-if="row.abnormal && row.status !== 'abnormal'" type="danger" effect="dark" size="small" class="manual-tag">异常</el-tag>
               <el-tag v-if="row.manual_only" type="danger" size="small" class="manual-tag">人工</el-tag>
+              <StatusTag v-if="row.cancel_status" :map="cancelStatusLabels" :value="row.cancel_status" class="manual-tag" />
             </span>
           </el-tooltip>
         </template>
@@ -813,6 +879,12 @@ onMounted(async () => {
           <el-button v-if="canManage && (detail.status === 'abnormal' || detail.status === 'timeout')" type="success" @click="confirmSuccess">置为成功</el-button>
           <el-button v-if="canManage && ['abnormal', 'timeout', 'held'].includes(detail.status)" type="danger" @click="confirmFailed">置为失败并退款</el-button>
           <el-button v-if="canReverse && detail.status === 'success'" type="danger" plain @click="reverse">冲正</el-button>
+          <el-button
+            v-if="canManage && ['pending', 'processing', 'timeout', 'held'].includes(detail.status) && detail.cancel_status !== 'cancelling'"
+            type="warning"
+            plain
+            @click="cancelOrder"
+          >撤单</el-button>
           <el-button v-if="canManage && (detail.status === 'abnormal' || detail.status === 'timeout')" type="primary" plain @click="openResupply">手动补单</el-button>
           <el-button v-if="canManage && detail.status === 'held'" type="primary" @click="openResubmit([detail], true)">重新提交</el-button>
           <el-button v-if="canManage" type="primary" plain @click="openNotify([detail], true)">手动回调</el-button>
@@ -827,6 +899,7 @@ onMounted(async () => {
             <StatusTag :map="orderStatusLabels" :value="detail.status" />
             <el-tag v-if="detail.abnormal && detail.status !== 'abnormal'" type="danger" effect="dark" size="small" class="manual-tag">异常</el-tag>
             <el-tag v-if="detail.manual_only" type="danger" size="small" class="manual-tag">人工处理单</el-tag>
+            <StatusTag v-if="detail.cancel_status" :map="cancelStatusLabels" :value="detail.cancel_status" class="manual-tag" />
             <div v-if="detail.abnormal_reason" class="muted">{{ detail.abnormal_reason }}</div>
           </el-descriptions-item>
           <el-descriptions-item label="商户">{{ detail.merchant_name }}</el-descriptions-item>
@@ -897,6 +970,36 @@ onMounted(async () => {
           </el-table-column>
           <el-table-column prop="attempt_no" label="提交单号" width="200" />
         </el-table>
+
+        <template v-if="detail.cancels.length">
+          <h4>撤单记录</h4>
+          <el-table :data="detail.cancels" border size="small">
+            <el-table-column type="expand">
+              <template #default="{ row }">
+                <div class="raw">
+                  <div><b>请求：</b>{{ row.request ?? '-' }}</div>
+                  <div><b>响应：</b>{{ row.response ?? '-' }}</div>
+                </div>
+              </template>
+            </el-table-column>
+            <el-table-column prop="created_at" label="时间" width="160" />
+            <el-table-column label="来源" width="100">
+              <template #default="{ row }"><StatusTag :map="cancelSourceLabels" :value="row.source" /></template>
+            </el-table-column>
+            <el-table-column label="结果" width="150">
+              <template #default="{ row }"><StatusTag :map="cancelRecordStatusLabels" :value="row.status" /></template>
+            </el-table-column>
+            <el-table-column label="说明" min-width="200">
+              <template #default="{ row }">{{ row.message ?? '-' }}</template>
+            </el-table-column>
+            <el-table-column label="原因" min-width="120">
+              <template #default="{ row }">{{ row.reason ?? '-' }}</template>
+            </el-table-column>
+            <el-table-column label="提交单号" width="200">
+              <template #default="{ row }">{{ row.attempt_no ?? '-' }}</template>
+            </el-table-column>
+          </el-table>
+        </template>
 
         <h4>资金变动</h4>
         <el-table :data="detail.balance_logs" border size="small">

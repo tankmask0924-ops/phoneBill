@@ -17,6 +17,7 @@ use App\Dao\AdminRolePermissionDao;
 use App\Dao\MerchantBalanceLogDao;
 use App\Dao\MerchantDao;
 use App\Dao\OrderAttemptDao;
+use App\Dao\OrderCancelDao;
 use App\Dao\OrderDao;
 use App\Dao\OrderNotifyLogDao;
 use App\Dao\ProductDao;
@@ -25,14 +26,17 @@ use App\Dao\SupplierProductDao;
 use App\Dao\SupplierProductOperatorDao;
 use App\Enum\Operator;
 use App\Enum\Province;
+use App\Exception\OrderCancelException;
 use App\Model\AdminUser;
 use App\Model\MerchantBalanceLog;
 use App\Model\Order;
 use App\Model\OrderAttempt;
+use App\Model\OrderCancel;
 use App\Model\OrderNotifyLog;
 use App\Service\AbstractService;
 use App\Service\FiltersByDateRange;
 use App\Service\FiltersByMobiles;
+use App\Service\Order\OrderCancelService;
 use App\Service\Order\OrderDispatcher;
 use App\Service\Order\OrderProcessService;
 use App\Service\Product\ProductRouteService;
@@ -54,7 +58,9 @@ use Hyperf\HttpMessage\Exception\HttpException;
  *   原来还在处理中的提交记为「人工确认上游未成功」，补单前必须先到上游确认原单没有充上，否则会重复充值；
  * - 等待处理订单（held，分类开了压单，供应商明确失败后押着）：可以重新提交（就是手动补单）、置失败退款，
  *   不能置成功（所有提交都是明确失败）。重新提交可以选全部启用中的供应商商品（不限平台商品绑定的，要支持这个号码的运营商），
- *   批量重新提交时所有订单提交给同一个供应商商品，只能选同一面值的订单。重新提交后再失败又会压单。
+ *   批量重新提交时所有订单提交给同一个供应商商品，只能选同一面值的订单。重新提交后再失败又会压单；
+ * - 撤单（OrderCancelService）：管理员也能撤，不受商品分类撤单开关限制，备注选填；列表 cancel=1 只看申请过撤单的订单
+ *   （撤单订单页，不限日期），详情带每次撤单请求的记录。
  */
 class OrderAdminService extends AbstractService
 {
@@ -124,6 +130,12 @@ class OrderAdminService extends AbstractService
 
     #[Inject]
     protected AdminRolePermissionDao $rolePermissionDao;
+
+    #[Inject]
+    protected OrderCancelDao $cancelDao;
+
+    #[Inject]
+    protected OrderCancelService $cancelService;
 
     /**
      * 筛选下拉框。
@@ -231,6 +243,17 @@ class OrderAdminService extends AbstractService
                 'finished_at' => $a->finished_at?->toDateTimeString(),
                 // 提交给供应商到出结果（回调或查单）的秒数
                 'duration' => self::seconds($a->submitted_at, $a->finished_at),
+            ])->values()->all(),
+            'cancels' => $this->cancelDao->forOrder($order->id)->map(static fn (OrderCancel $c) => [
+                'id' => $c->id,
+                'attempt_no' => $attempts->firstWhere('id', $c->attempt_id)?->attempt_no,
+                'source' => $c->source,
+                'reason' => $c->reason,
+                'status' => $c->status,
+                'message' => $c->message,
+                'request' => $c->request,
+                'response' => $c->response,
+                'created_at' => $c->created_at?->toDateTimeString(),
             ])->values()->all(),
             'notify_logs' => $this->notifyLogDao->newQuery()->where('order_id', $order->id)->orderBy('id')->get()
                 ->map(static fn (OrderNotifyLog $l) => [
@@ -384,6 +407,25 @@ class OrderAdminService extends AbstractService
         }
 
         return ['total' => count($ids), 'succeeded' => count($ids) - count($failures), 'failures' => $failures];
+    }
+
+    /**
+     * 撤单：规则见 OrderCancelService，管理员不受商品分类的撤单开关限制。撤不了的 422，带上游的原话。
+     *
+     * @return array<string, mixed> cancel_status / message / 最新的订单详情 order
+     */
+    public function cancel(AdminUser $operator, int $id, mixed $remark, ?string $ip): array
+    {
+        $order = $this->findOrFail($id);
+        $remark = $this->optionalRemark($remark);
+        try {
+            $outcome = $this->cancelService->cancel($order, OrderCancel::SOURCE_ADMIN, $operator->id, $remark, false);
+        } catch (OrderCancelException $e) {
+            throw new HttpException(422, $e->detail ?? $e->getMessage());
+        }
+        $this->operationLogDao->record($operator->id, self::MODULE, 'cancel_order', 'order', $order->id, ['status' => $order->status, 'cancel_status' => $order->cancel_status], $outcome + ['remark' => $remark], $ip);
+
+        return $outcome + ['order' => $this->detail($order->id)];
     }
 
     /**
@@ -667,7 +709,8 @@ class OrderAdminService extends AbstractService
     /**
      * 没传日期、也不是按单号 / 手机号 / 未完成状态查时，默认最近 7 天（见 FiltersByDateRange）。
      *
-     * @param array<string, mixed> $query merchant_id / supplier_id / product_id / face_value / status / operator / province / keyword（平台 / 商户订单号或提交单号）/ batch_no（批次号，精确匹配）/ source（api / batch）/ mobile（可多个，见 FiltersByMobiles）/ created_from / created_to
+     * @param array<string, mixed> $query merchant_id / supplier_id / product_id / face_value / status / operator / province / keyword（平台 / 商户订单号或提交单号）/ batch_no（批次号，精确匹配）/ source（api / batch）/ cancel（1 只看申请过撤单的）/ cancel_status（cancelling / cancelled / rejected，配合 cancel）
+     *                                    / mobile（可多个，见 FiltersByMobiles）/ created_from / created_to
      */
     private function filtered(array $query): Builder
     {
@@ -700,10 +743,18 @@ class OrderAdminService extends AbstractService
         if (in_array($query['source'] ?? null, Order::SOURCES, true)) {
             $builder->where('source', $query['source']);
         }
+        // 撤单订单页：申请过撤单的，可再按撤单状态筛
+        $cancelled = in_array($query['cancel'] ?? null, [1, '1', true, 'true'], true);
+        if ($cancelled) {
+            $builder->whereNotNull('cancel_requested_at');
+            if (in_array($query['cancel_status'] ?? null, [Order::CANCEL_CANCELLING, Order::CANCEL_CANCELLED, Order::CANCEL_REJECTED], true)) {
+                $builder->where('cancel_status', $query['cancel_status']);
+            }
+        }
         $byMobile = $this->applyMobileFilter($builder, $query['mobile'] ?? null);
         // 未完成的订单（尤其是异常、等待处理订单）不管多久都要能看到，数量也少，不加默认时间范围
         $unfinished = in_array($query['status'] ?? null, Order::UNFINISHED, true);
-        $this->applyDateRange($builder, $query, $keyword !== '' || $batchNo !== '' || $byMobile || $unfinished);
+        $this->applyDateRange($builder, $query, $keyword !== '' || $batchNo !== '' || $byMobile || $unfinished || $cancelled);
 
         return $builder;
     }
@@ -754,6 +805,9 @@ class OrderAdminService extends AbstractService
                 default => null,
             },
             'fail_reason' => $o->fail_reason,
+            // 撤单：cancelling 撤单中 / cancelled 已撤单 / rejected 撤单失败，没申请过为 null
+            'cancel_status' => $o->cancel_status,
+            'cancel_requested_at' => $o->cancel_requested_at?->toDateTimeString(),
             // 商户回调地址（notify_url）不返回给前端
             'notify_status' => $o->notify_status,
             'notified_at' => $o->notified_at?->toDateTimeString(),
@@ -794,6 +848,9 @@ class OrderAdminService extends AbstractService
         if ($order->status === Order::STATUS_HELD) {
             $last = $attempts === [] ? null : end($attempts);
             $warnings[] = '等待处理（压单）：供应商明确失败' . ($last?->message ? "（{$last->message}）" : '') . '，按分类设置没有换下一家、没有退款，商户后台显示「等待处理」（开放接口查单、回调仍是处理中）。请「重新提交」给供应商，或「置为失败并退款」';
+        }
+        if ($order->isCancelling()) {
+            $warnings[] = '撤单中：已向上游申请撤单，等上游结果。上游失败会直接失败退款并通知商户（不换下一家、不压单），上游成功照常改成功';
         }
         if ($order->manual_only && $order->manual_notified_at === null) {
             $warnings[] = $order->isFinal()

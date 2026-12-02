@@ -14,9 +14,11 @@ namespace App\Supplier\Driver;
 
 use App\Network\HttpClient;
 use App\Supplier\CallbackResult;
+use App\Supplier\CancelResult;
 use App\Supplier\RechargeRequest;
 use App\Supplier\RechargeResult;
 use App\Supplier\SupplierDriverInterface;
+use App\Supplier\SupportsCancel;
 use App\Supplier\UnclearResultException;
 use DateTimeImmutable;
 use DateTimeZone;
@@ -26,8 +28,8 @@ use RuntimeException;
 use Throwable;
 
 /**
- * 智界奕充值接口，文档见 docs/智界奕.md（最后是对接方式、结果判定表和待确认事项）。只接话费：下单、查单、余额、回调；
- * 不接退单、拦截充值、短信验证，上游没有商品列表接口。
+ * 智界奕充值接口，文档见 docs/智界奕.md（最后是对接方式、结果判定表和待确认事项）。只接话费：下单、查单、余额、回调、撤单（拦截充值）；
+ * 不接退单、短信验证，上游没有商品列表接口。
  *
  * - mchOrderNo 传提交单号 attempt_no，productId 传供应商商品编码（面额编码或面额 ID），account 传手机号，
  *   money 传面值（元），notifyUrl 传自动生成的回调地址；num 不传（话费直充）；
@@ -37,14 +39,17 @@ use Throwable;
  *   网络异常、返回无法解析或没有 code 转异常人工处理；
  * - 查单 / 回调 status 2 成功、3 失败、其他处理中（文档要求卡单）；查单 code=3 订单不存在：提交满 2 分钟判失败（文档说下单
  *   2 分钟后可以安全置失败），不满只记录；createTime 传提交时间（北京时间）；其他 code 只记录。
+ * - 撤单走拦截充值 /stopOrder（mchOrderNo + createTime，同查单）：code=1 且 stop_status=1 算受理，不一定拦截成功，结果等回调 / 查单；
  */
-class ZhijieyiDriver implements SupplierDriverInterface
+class ZhijieyiDriver implements SupplierDriverInterface, SupportsCancel
 {
     private const PATH_CREATE = '/create';
 
     private const PATH_QUERY = '/queryOrder';
 
     private const PATH_BALANCE = '/queryBalance';
+
+    private const PATH_STOP = '/stopOrder';
 
     private const CODE_OK = '1';
 
@@ -137,6 +142,27 @@ class ZhijieyiDriver implements SupplierDriverInterface
         }
 
         return $this->conclude($order, $this->orderNo($order) ?? $request->supplierOrderNo, $sent, $response['body']);
+    }
+
+    /**
+     * 撤单（拦截充值）：code=1 且 stop_status=1 受理（不一定拦得住，结果以回调 / 查单为准），9999 和没拿到返回拿不准，其他是拒绝。
+     */
+    public function cancel(RechargeRequest $request): CancelResult
+    {
+        [$sent, $response] = $this->call($request->config, self::PATH_STOP, [
+            'mchOrderNo' => $request->attemptNo,
+            'createTime' => self::beijingTime($request->submittedAt ?? time()),
+        ]);
+        $reply = $this->decode($response['body']);
+        if ($reply === null || $reply['code'] === self::CODE_SYSTEM_ERROR) {
+            return CancelResult::unclear('撤单没拿到上游明确答复：' . $this->describe($reply, $response), $sent, $response['body']);
+        }
+        $stopStatus = is_array($reply['data'] ?? null) ? ($reply['data']['stop_status'] ?? null) : ($reply['stop_status'] ?? null);
+        if ($reply['code'] === self::CODE_OK && is_scalar($stopStatus) && (string) $stopStatus === '1') {
+            return CancelResult::accepted($this->describe($reply, $response), $sent, $response['body']);
+        }
+
+        return CancelResult::rejected($this->describe($reply, $response), $sent, $response['body']);
     }
 
     public function parseCallback(ServerRequestInterface $request, array $config): CallbackResult

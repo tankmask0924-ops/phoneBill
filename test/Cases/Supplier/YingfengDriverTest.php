@@ -22,6 +22,7 @@ use App\Security\Encrypter;
 use App\Security\OpenApiSigner;
 use App\Service\Order\OrderDispatcher;
 use App\Service\Order\OrderProcessService;
+use App\Supplier\CancelStatus;
 use App\Supplier\Driver\YingfengDriver;
 use App\Supplier\RechargeRequest;
 use App\Supplier\RechargeResult;
@@ -216,6 +217,21 @@ class YingfengDriverTest extends HttpTestCase
         // 只有这一家：失败退款
         $this->process()->submit($order->id);
         $this->assertSame(Order::STATUS_FAILED, Order::find($order->id)->status);
+    }
+
+    public function testCancelByOrderId()
+    {
+        $this->respond(['code' => '200', 'msg' => 'success']);
+        $this->assertSame(CancelStatus::Accepted, $this->driver()->cancel($this->request('1800'))->status);
+        $sent = $this->http->requests[0];
+        $this->assertSame(['POST_FORM', 'http://yf.test/api/v2/order/audit/cancel'], [$sent['method'], $sent['url']]);
+        $this->assertSame(['mchid' => 'M10086', 'orderid' => 'A0001'], array_diff_key($sent['payload'], ['sign' => 1]));
+        $this->assertSame(YingfengDriver::sign(['mchid' => 'M10086', 'orderid' => 'A0001'], 'yf_key'), $sent['payload']['sign']);
+
+        $this->respond(['code' => '400', 'msg' => '参数缺失']);
+        $this->assertSame(CancelStatus::Rejected, $this->driver()->cancel($this->request('1800'))->status);
+        $this->respond(['code' => '520', 'msg' => 'error']);
+        $this->assertSame(CancelStatus::Unclear, $this->driver()->cancel($this->request('1800'))->status);
     }
 
     /**

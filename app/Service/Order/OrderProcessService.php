@@ -40,7 +40,9 @@ use Throwable;
  * - 同一时间一个订单最多只有一次「处理中」的提交，结果没出来之前绝不换供应商（防重复充值）；
  * - 所有状态变更都是带条件的更新，回调、查单、人工操作同时到达也只生效一次；
  * - 退款和订单改为失败在同一个事务里；异步任务一律在事务提交后再推；
- * - 商品分类开了压单的，供应商明确失败就转压单（Order::STATUS_HELD），不换下一家、不退款，人工重新提交或置失败（见 hold()）。
+ * - 商品分类开了压单的，供应商明确失败就转压单（Order::STATUS_HELD），不换下一家、不退款，人工重新提交或置失败（见 hold()）；
+ * - 撤单中的订单（Order::isCancelling()，见 OrderCancelService）：上游明确失败就直接失败退款，不换下一家、不压单；
+ *   成功照常改成功（撤单状态由 OrderDao::transition() 一起了结）。
  */
 class OrderProcessService extends AbstractService
 {
@@ -99,6 +101,13 @@ class OrderProcessService extends AbstractService
             while (true) {
                 $attempts = $this->attemptDao->forOrder($order->id);
                 if ($attempts->contains(static fn (OrderAttempt $a) => $a->status === OrderAttempt::STATUS_PROCESSING)) {
+                    return;
+                }
+                // 撤单中：不再提交给（下一家）供应商，直接失败退款
+                if ($order->isCancelling()) {
+                    $last = $attempts->last()?->message;
+                    $this->fail($order, [Order::STATUS_PENDING, Order::STATUS_PROCESSING], Order::CANCEL_FAIL_PREFIX . ($attempts->isEmpty() ? '还没提交给供应商，直接失败退款' : '上游返回失败' . ($last ? "：{$last}" : '')));
+
                     return;
                 }
 
@@ -251,8 +260,14 @@ class OrderProcessService extends AbstractService
                     $this->logHeldResult($order, $attempt, RechargeStatus::Failed);
                     break;
                 }
-                $status = $this->orderDao->find($attempt->order_id)?->status;
-                if ($status === Order::STATUS_TIMEOUT) {
+                $current = $this->orderDao->find($attempt->order_id);
+                $status = $current?->status;
+                if ($current !== null && $current->isCancelling() && in_array($status, [Order::STATUS_PROCESSING, Order::STATUS_TIMEOUT], true)) {
+                    // 撤单中的单上游明确失败：不换供应商、不压单，直接失败退款并通知商户（还有别的提交没出结果的等它）
+                    if (! $this->attemptDao->hasProcessingForOrder($current->id)) {
+                        $this->fail($current, [Order::STATUS_PROCESSING, Order::STATUS_TIMEOUT], Order::CANCEL_FAIL_PREFIX . '上游返回失败' . ($result->message ? "：{$result->message}" : ''));
+                    }
+                } elseif ($status === Order::STATUS_TIMEOUT) {
                     // 超时的单上游明确失败：不再换供应商，直接退款并通知商户（还有别的提交没出结果的等它）；压单分类转压单
                     if ($order !== null && ! $this->attemptDao->hasProcessingForOrder($order->id) && ! $this->hold($order, Order::STATUS_TIMEOUT, $result)) {
                         $this->fail($order, [Order::STATUS_TIMEOUT], '超时后上游返回失败' . ($result->message ? "：{$result->message}" : ''));
@@ -692,7 +707,8 @@ class OrderProcessService extends AbstractService
      */
     private function hold(Order $order, string $from, RechargeResult $result): bool
     {
-        if (! $this->categoryDao->holdsOrdersForProduct($order->product_id)) {
+        // 撤单中的单不压单，按撤单失败退款（submit() / applyResult() 里处理）
+        if ($order->isCancelling() || ! $this->categoryDao->holdsOrdersForProduct($order->product_id)) {
             return false;
         }
         if ($this->attemptDao->hasProcessingForOrder($order->id)) {

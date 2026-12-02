@@ -15,10 +15,12 @@ namespace App\Supplier\Driver;
 use App\Enum\Operator;
 use App\Network\HttpClient;
 use App\Supplier\CallbackResult;
+use App\Supplier\CancelResult;
 use App\Supplier\ProvidesUpstreamProducts;
 use App\Supplier\RechargeRequest;
 use App\Supplier\RechargeResult;
 use App\Supplier\SupplierDriverInterface;
+use App\Supplier\SupportsCancel;
 use App\Supplier\UpstreamProduct;
 use Hyperf\Di\Annotation\Inject;
 use Psr\Http\Message\ServerRequestInterface;
@@ -33,8 +35,9 @@ use RuntimeException;
  * - 下单 errno 非 0 文档写的是「提交失败」，按没建单处理（HTTP 非 200 但带着可解析的错误也算）；网络异常、
  *   返回无法解析（没有拿到返回值）按接口异常处理，订单立即转异常人工处理（2026-10-15 定）；
  * - state 3 部分成功不能按成功也不能全额退款，保持处理中，到时转异常人工处理。
+ * - 撤单走退单申请 /yrapi.php/index/cancel，errno=0 算受理，上游处理完通过回调推结果。
  */
-class DayuanrenDriver implements SupplierDriverInterface, ProvidesUpstreamProducts
+class DayuanrenDriver implements SupplierDriverInterface, ProvidesUpstreamProducts, SupportsCancel
 {
     private const PATH_RECHARGE = '/yrapi.php/index/recharge';
 
@@ -43,6 +46,8 @@ class DayuanrenDriver implements SupplierDriverInterface, ProvidesUpstreamProduc
     private const PATH_USER = '/yrapi.php/index/user';
 
     private const PATH_PRODUCTS = '/yrapi.php/index/product';
+
+    private const PATH_CANCEL = '/yrapi.php/index/cancel';
 
     private const ERRNO_OK = '0';
 
@@ -106,6 +111,22 @@ class DayuanrenDriver implements SupplierDriverInterface, ProvidesUpstreamProduc
         $orderNo = is_scalar($order['order_number'] ?? null) && $order['order_number'] !== '' ? (string) $order['order_number'] : $request->supplierOrderNo;
 
         return $this->stateResult((int) $order['state'], null, $orderNo, $sent, $response['body']);
+    }
+
+    /**
+     * 撤单（退单申请）：errno=0 只是受理，结果等回调 / 查单。
+     */
+    public function cancel(RechargeRequest $request): CancelResult
+    {
+        [$sent, $response] = $this->call($request->config, self::PATH_CANCEL, ['out_trade_nums' => $request->attemptNo]);
+        $body = $this->decode($response['body']);
+        if ($body === null) {
+            return CancelResult::unclear('撤单没拿到上游明确答复：' . $this->describe($body, $response), $sent, $response['body']);
+        }
+
+        return $body['errno'] === self::ERRNO_OK
+            ? CancelResult::accepted($this->describe($body, $response), $sent, $response['body'])
+            : CancelResult::rejected($this->describe($body, $response), $sent, $response['body']);
     }
 
     public function parseCallback(ServerRequestInterface $request, array $config): CallbackResult

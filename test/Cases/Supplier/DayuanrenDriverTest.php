@@ -22,6 +22,7 @@ use App\Security\Encrypter;
 use App\Security\OpenApiSigner;
 use App\Service\Order\OrderDispatcher;
 use App\Service\Order\OrderProcessService;
+use App\Supplier\CancelStatus;
 use App\Supplier\Driver\DayuanrenDriver;
 use App\Supplier\RechargeRequest;
 use App\Supplier\RechargeStatus;
@@ -223,6 +224,22 @@ class DayuanrenDriverTest extends HttpTestCase
         $this->process()->submit($order->id);
         $this->assertSame(Order::STATUS_FAILED, Order::find($order->id)->status);
         $this->assertSame('200.00', Merchant::find($merchant->id)->balance);
+    }
+
+    public function testCancelSubmitsRefundApplication()
+    {
+        $this->respond(['errno' => 0, 'errmsg' => '提交成功']);
+        $result = $this->driver()->cancel($this->request());
+        $this->assertSame(CancelStatus::Accepted, $result->status);
+        $sent = $this->http->requests[0];
+        $this->assertSame(['POST_FORM', 'https://dyr.test/yrapi.php/index/cancel'], [$sent['method'], $sent['url']]);
+        $this->assertSame('A0001', $sent['payload']['out_trade_nums']);
+        $this->assertSame(DayuanrenDriver::sign(array_diff_key($sent['payload'], ['sign' => 1]), 'dyr_key'), $sent['payload']['sign']);
+
+        $this->respond(['errno' => 1, 'errmsg' => '订单已完成']);
+        $this->assertSame(CancelStatus::Rejected, $this->driver()->cancel($this->request())->status);
+        $this->http->responses = [['status' => 200, 'body' => '<html>']];
+        $this->assertSame(CancelStatus::Unclear, $this->driver()->cancel($this->request())->status);
     }
 
     /**

@@ -27,6 +27,7 @@ use App\Model\MobileBlacklist;
 use App\Model\MobileSegment;
 use App\Model\Order;
 use App\Model\OrderAttempt;
+use App\Model\OrderCancel;
 use App\Model\OrderNotifyLog;
 use App\Model\Product;
 use App\Model\ProductCategory;
@@ -74,6 +75,7 @@ trait CreatesCatalog
         $orderIds = Order::whereIn('merchant_id', $this->merchantIds)->pluck('id')->all();
         OrderAttempt::whereIn('order_id', $orderIds)->delete();
         OrderNotifyLog::whereIn('order_id', $orderIds)->delete();
+        OrderCancel::whereIn('order_id', $orderIds)->delete();
         Order::destroy($orderIds);
         $merchantProductIds = MerchantProduct::whereIn('merchant_id', $this->merchantIds)
             ->orWhereIn('product_id', $this->productIds)

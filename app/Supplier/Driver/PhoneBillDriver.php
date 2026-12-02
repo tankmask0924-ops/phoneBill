@@ -16,10 +16,12 @@ use App\Enum\Operator;
 use App\Network\HttpClient;
 use App\Security\OpenApiSigner;
 use App\Supplier\CallbackResult;
+use App\Supplier\CancelResult;
 use App\Supplier\ProvidesUpstreamProducts;
 use App\Supplier\RechargeRequest;
 use App\Supplier\RechargeResult;
 use App\Supplier\SupplierDriverInterface;
+use App\Supplier\SupportsCancel;
 use App\Supplier\UnclearResultException;
 use App\Supplier\UpstreamProduct;
 use Hyperf\Di\Annotation\Inject;
@@ -40,8 +42,9 @@ use Throwable;
  * - 查单 / 通知 status：success 成功，failed 失败（已退款），processing 和其他处理中（上游异常、超时、人工处理中的单
  *   对商户都显示 processing）；查单 ORDER_NOT_FOUND 文档写明是没建成：提交满 2 分钟判失败，不满只记录（防下单请求还在路上）；
  * - 结果通知：POST JSON，验签、核对 app_key、时间戳和服务器相差不超过 5 分钟，通过回 success。
+ * - 撤单 /open/v1/cancel 按 merchant_order_no（就是提交单号）：OK 受理（撤单中或已撤单，结果以查单 / 回调为准），其他 code 是拒绝；
  */
-class PhoneBillDriver implements SupplierDriverInterface, ProvidesUpstreamProducts
+class PhoneBillDriver implements SupplierDriverInterface, ProvidesUpstreamProducts, SupportsCancel
 {
     private const PATH_RECHARGE = '/open/v1/recharge';
 
@@ -50,6 +53,8 @@ class PhoneBillDriver implements SupplierDriverInterface, ProvidesUpstreamProduc
     private const PATH_BALANCE = '/open/v1/balance';
 
     private const PATH_PRODUCTS = '/open/v1/products';
+
+    private const PATH_CANCEL = '/open/v1/cancel';
 
     private const CODE_OK = 'OK';
 
@@ -130,6 +135,22 @@ class PhoneBillDriver implements SupplierDriverInterface, ProvidesUpstreamProduc
         }
 
         return $this->conclude($order, $this->orderNo($order) ?? $request->supplierOrderNo, $sent, $response['body']);
+    }
+
+    /**
+     * 撤单：OK 受理（上游撤单中或已撤单，结果以查单 / 回调为准），其他 code（商品不支持、通道不支持、已出结果等）是拒绝。
+     */
+    public function cancel(RechargeRequest $request): CancelResult
+    {
+        [$sent, $response] = $this->call($request->config, 'POST', self::PATH_CANCEL, ['merchant_order_no' => $request->attemptNo]);
+        $reply = $this->decode($response);
+        if ($reply === null) {
+            return CancelResult::unclear('撤单没拿到上游明确答复：' . $this->describe($reply, $response), $sent, $response['body']);
+        }
+
+        return $reply['code'] === self::CODE_OK
+            ? CancelResult::accepted($this->describe($reply, $response), $sent, $response['body'])
+            : CancelResult::rejected($this->describe($reply, $response), $sent, $response['body']);
     }
 
     public function parseCallback(ServerRequestInterface $request, array $config): CallbackResult

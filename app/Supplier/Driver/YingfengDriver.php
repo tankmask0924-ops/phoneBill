@@ -15,17 +15,19 @@ namespace App\Supplier\Driver;
 use App\Enum\Operator;
 use App\Network\HttpClient;
 use App\Supplier\CallbackResult;
+use App\Supplier\CancelResult;
 use App\Supplier\RechargeRequest;
 use App\Supplier\RechargeResult;
 use App\Supplier\SupplierDriverInterface;
+use App\Supplier\SupportsCancel;
 use App\Supplier\UnclearResultException;
 use Hyperf\Di\Annotation\Inject;
 use Psr\Http\Message\ServerRequestInterface;
 use Throwable;
 
 /**
- * 盈蜂核销话费接口，文档见 docs/盈蜂核销话费接口文档.md（最后是对接方式、结果判定表和待确认事项）。只接话费：充值、查单、回调；
- * 不接撤单，上游没有余额和商品列表接口。
+ * 盈蜂核销话费接口，文档见 docs/盈蜂核销话费接口文档.md（最后是对接方式、结果判定表和待确认事项）。只接话费：充值、查单、回调、撤单；
+ * 上游没有余额和商品列表接口。
  *
  * - orderid 传提交单号 attempt_no，tel 传手机号，money 传面值，teltype 按运营商（1 电信 2 移动 3 联通），notify 传自动生成的回调地址；
  * - timeout（话单过期时间，秒，上游按它区分快充、慢充等话单类型）取**供应商商品编码**，编码不是正整数时用后台配的默认过期时间；
@@ -35,12 +37,15 @@ use Throwable;
  *   其他 code、没拿到返回转异常人工处理（文档要求按查单结果处理）；
  * - 查单 data：1 成功，2 失败，0 充值中；3 订单不存在（文档：上传失败，可以重提或失败给下级）提交满 2 分钟判失败，不满只记录；
  * - 回调 status：1 成功，2 已退款、3 已超时 / 已失败判失败，0 和其他处理中；订单已经成功后又来「已退款」转异常人工处理；回 success。
+ * - 撤单 /api/v2/order/audit/cancel（mchid + orderid）：code=200 只是受理（最终以话单回调为准），5xx 网络问题拿不准，其他是拒绝；
  */
-class YingfengDriver implements SupplierDriverInterface
+class YingfengDriver implements SupplierDriverInterface, SupportsCancel
 {
     private const PATH_ADD = '/api/v2/order/audit/add';
 
     private const PATH_QUERY = '/api/v2/order/audit/query';
+
+    private const PATH_CANCEL = '/api/v2/order/audit/cancel';
 
     private const CODE_OK = '200';
 
@@ -130,6 +135,25 @@ class YingfengDriver implements SupplierDriverInterface
             '3' => $this->notFound($request, $sent, $response),
             default => RechargeResult::processing($request->supplierOrderNo, '查单未拿到明确结果：' . $this->describe($reply, $response), $sent, $response['body']),
         };
+    }
+
+    /**
+     * 撤单：code=200 受理（最终以回调 / 查单为准），500 / 520 / 522 等网络问题和没拿到返回拿不准，其他 code 是拒绝。
+     */
+    public function cancel(RechargeRequest $request): CancelResult
+    {
+        [$sent, $response] = $this->call($request->config, self::PATH_CANCEL, [
+            'mchid' => $request->config['mchid'] ?? '',
+            'orderid' => $request->attemptNo,
+        ]);
+        $reply = $this->decode($response);
+        if ($reply === null || str_starts_with($reply['code'], '5')) {
+            return CancelResult::unclear('撤单没拿到上游明确答复：' . $this->describe($reply, $response), $sent, $response['body']);
+        }
+
+        return $reply['code'] === self::CODE_OK
+            ? CancelResult::accepted($this->describe($reply, $response), $sent, $response['body'])
+            : CancelResult::rejected($this->describe($reply, $response), $sent, $response['body']);
     }
 
     public function parseCallback(ServerRequestInterface $request, array $config): CallbackResult

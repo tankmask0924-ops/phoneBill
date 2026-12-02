@@ -170,10 +170,10 @@ POST 表单，发到下单时传的 `notify_url`。收到后响应文本 `succes
 | type / type_name | 产品类型 ID / 名称 |
 | cate_name | 分类名称 |
 
-## 8. 其他接口（我们不用）
+## 8. 其他接口（退单申请 2026-12-02 接入做撤单，其余我们不用）
 
 - 电费支持地区 `POST /yrapi.php/index/elecity`：参数 `userid`、`sign`；返回地区列表（`city_name`、`sort`、`initial`、`need_ytype`、`need_city`、`city` 地级市列表）。
-- 退单申请 `POST /yrapi.php/index/cancel`：参数 `userid`、`out_trade_nums`（逗号分隔）、`sign`。只是提交申请，上游处理完后通过回调推送结果。
+- 退单申请 `POST /yrapi.php/index/cancel`：参数 `userid`、`out_trade_nums`（逗号分隔）、`sign`。只是提交申请，上游处理完后通过回调推送结果。我们用它做撤单：`errno=0` 算受理，非 0 是拒绝。
 
 ## 9. 我们的对接方式（驱动 `dayuanren`）
 

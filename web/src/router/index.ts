@@ -52,6 +52,13 @@ const router = createRouter({
           meta: { title: '等待处理' },
         },
         {
+          path: 'order/cancels',
+          name: 'cancel-orders',
+          component: () => import('@/views/order/OrderListView.vue'),
+          props: { cancelled: true },
+          meta: { title: '撤单订单' },
+        },
+        {
           path: 'merchant/funding-requests',
           name: 'funding-requests',
           component: () => import('@/views/merchant/FundingRequestView.vue'),

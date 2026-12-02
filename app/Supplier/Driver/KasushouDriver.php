@@ -15,10 +15,12 @@ namespace App\Supplier\Driver;
 use App\Enum\Operator;
 use App\Network\HttpClient;
 use App\Supplier\CallbackResult;
+use App\Supplier\CancelResult;
 use App\Supplier\ProvidesUpstreamProducts;
 use App\Supplier\RechargeRequest;
 use App\Supplier\RechargeResult;
 use App\Supplier\SupplierDriverInterface;
+use App\Supplier\SupportsCancel;
 use App\Supplier\UnclearResultException;
 use App\Supplier\UpstreamProduct;
 use Hyperf\Di\Annotation\Inject;
@@ -28,7 +30,7 @@ use Throwable;
 
 /**
  * 卡速售 2.0 API，文档见 docs/卡速售2.0API接口文档.md（最后是对接方式、结果判定表和待确认事项）。只接话费：下单、查单、余额、
- * 商品列表、订单回调；不接撤单、售后。编码是 kasushou2：kasushou 以前误用在「节点」上（已改名 jiedian），不复用。
+ * 商品列表、订单回调、撤单；不接售后。编码是 kasushou2：kasushou 以前误用在「节点」上（已改名 jiedian），不复用。
  *
  * - external_orderno 传提交单号 attempt_no，id 传供应商商品编码（上游商品 ID），quantity 固定 1，
  *   attach.recharge_account 传手机号，url 传自动生成的回调地址；后台选了「校验进价」时 safe_price 传供应商商品成本价；
@@ -39,8 +41,10 @@ use Throwable;
  * - 查单 / 回调 status 3 成功；4 取消交易、5 已退款失败（订单已经成功的不退款，转异常人工处理）；1 / 2 / -1 和其他处理中；
  *   查单列表里没有这笔只记录（标记查无此单）；
  * - 回调验签：去掉 sign、card_list、express_list，按名升序 json_encode（只不转义中文），sha1(time + JSON + apikey)，通过回 ok。
+ * - 撤单 /api/v1/order/close 按上游订单号 ordersn（没有就不能撤）：code 200 只是受理（不代表退款），400 拒绝，结果以订单回调 / 查单为准；
+ *   不传撤单回调地址（撤单结果回调格式不同，靠订单回调和查单）；
  */
-class KasushouDriver implements SupplierDriverInterface, ProvidesUpstreamProducts
+class KasushouDriver implements SupplierDriverInterface, ProvidesUpstreamProducts, SupportsCancel
 {
     private const PATH_BUY = '/api/v1/order/buy';
 
@@ -49,6 +53,8 @@ class KasushouDriver implements SupplierDriverInterface, ProvidesUpstreamProduct
     private const PATH_USER_INFO = '/api/v1/user/info';
 
     private const PATH_GOODS_LIST = '/api/v1/goods/list';
+
+    private const PATH_CLOSE = '/api/v1/order/close';
 
     private const CODE_OK = '200';
 
@@ -142,6 +148,24 @@ class KasushouDriver implements SupplierDriverInterface, ProvidesUpstreamProduct
 
         // 下单受理了就以下单为准，查不到只记录；异常订单人工查单时按查无此单置失败
         return RechargeResult::processing($request->supplierOrderNo, '查单：上游查不到这笔订单，只记录', $sent, $response['body'])->asNotFound();
+    }
+
+    /**
+     * 撤单：要上游订单号 ordersn，200 受理（不代表退款，结果以查单 / 订单回调为准），400 拒绝。
+     */
+    public function cancel(RechargeRequest $request): CancelResult
+    {
+        if ($request->supplierOrderNo === null || $request->supplierOrderNo === '') {
+            return CancelResult::rejected('没有上游订单号，不能撤单');
+        }
+        [$sent, $response] = $this->call($request->config, self::PATH_CLOSE, ['ordersn' => $request->supplierOrderNo]);
+        $reply = $this->decode($response['body']);
+
+        return match ($reply['code'] ?? null) {
+            self::CODE_OK => CancelResult::accepted($this->describe($reply, $response), $sent, $response['body']),
+            self::CODE_FAILED => CancelResult::rejected($this->describe($reply, $response), $sent, $response['body']),
+            default => CancelResult::unclear('撤单没拿到上游明确答复：' . $this->describe($reply, $response), $sent, $response['body']),
+        };
     }
 
     public function parseCallback(ServerRequestInterface $request, array $config): CallbackResult

@@ -22,6 +22,7 @@ use App\Security\Encrypter;
 use App\Security\OpenApiSigner;
 use App\Service\Order\OrderDispatcher;
 use App\Service\Order\OrderProcessService;
+use App\Supplier\CancelStatus;
 use App\Supplier\Driver\JideshengDriver;
 use App\Supplier\RechargeRequest;
 use App\Supplier\RechargeResult;
@@ -226,6 +227,26 @@ class JideshengDriverTest extends HttpTestCase
         // 只有这一家：失败退款
         $this->process()->submit($order->id);
         $this->assertSame(Order::STATUS_FAILED, Order::find($order->id)->status);
+    }
+
+    public function testCancelByClientOrderNo()
+    {
+        $this->respond(['code' => 0, 'message' => '已标记撤单，等待轮询结束', 'data' => ['finished' => false]]);
+        $this->assertSame(CancelStatus::Accepted, $this->driver()->cancel($this->request())->status);
+        $sent = $this->http->requests[0];
+        $this->assertSame(['POST_JSON', 'https://jds.test/open/v1/cancel'], [$sent['method'], $sent['url']]);
+        $this->assertSame('A0001', $sent['payload']['clientOrderNo']);
+        $this->assertSame(JideshengDriver::sign(array_diff_key($sent['payload'], ['sign' => 1]), 'jds_secret'), $sent['payload']['sign']);
+
+        $this->respond(['code' => 3001, 'message' => '重复提交']);
+        $this->assertSame(CancelStatus::Accepted, $this->driver()->cancel($this->request())->status, '5 秒内重复提交，上一次已受理');
+        $this->respond(['code' => 3006, 'message' => '撤单失败']);
+        $this->assertSame(CancelStatus::Rejected, $this->driver()->cancel($this->request())->status);
+        $this->respond(['code' => 9000, 'message' => '服务错误']);
+        $this->assertSame(CancelStatus::Unclear, $this->driver()->cancel($this->request())->status);
+        $this->http->responses = [['exception' => 'timeout']];
+        $this->expectException(UnclearResultException::class);
+        $this->driver()->cancel($this->request());
     }
 
     /**

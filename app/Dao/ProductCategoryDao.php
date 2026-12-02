@@ -97,4 +97,17 @@ class ProductCategoryDao extends AbstractDao
 
         return (bool) $this->newQuery()->where('id', (int) $categoryId)->value('hold_orders');
     }
+
+    /**
+     * 这个平台商品（含已删除的）所在的分类开没开撤单。每次撤单时现查，改了开关立即生效。
+     */
+    public function allowsCancelForProduct(int $productId): bool
+    {
+        $categoryId = Product::withTrashed()->where('id', $productId)->value('category_id');
+        if ($categoryId === null) {
+            return false;
+        }
+
+        return (bool) $this->newQuery()->where('id', (int) $categoryId)->value('allow_cancel');
+    }
 }

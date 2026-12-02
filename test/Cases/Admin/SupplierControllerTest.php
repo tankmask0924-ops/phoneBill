@@ -58,7 +58,7 @@ class SupplierControllerTest extends HttpTestCase
         $this->assertSame(200, $created->getStatusCode(), (string) $created->getBody());
         $this->supplierIds[] = $body['id'];
         $this->assertArrayNotHasKey('provinces', $body, '覆盖省份在供应商商品上');
-        $this->assertSame(['result' => 'success', 'api_url' => 'https://example.test'], $body['config']);
+        $this->assertSame(['result' => 'success', 'cancel_result' => '', 'api_url' => 'https://example.test'], $body['config'], '没填的选填项存空字符串');
         $this->assertSame(['secret'], $body['configured_secrets']);
         $this->assertStringNotContainsString('top-secret-value', (string) $created->getBody());
         $this->assertStringNotContainsString('top-secret-value', (string) Supplier::find($body['id'])->config, '库里是密文');
@@ -70,7 +70,7 @@ class SupplierControllerTest extends HttpTestCase
         ]));
         $this->assertSame(['secret'], $updated['configured_secrets']);
         $config = make(SupplierAdminService::class)->decryptConfig(Supplier::find($body['id']));
-        $this->assertSame(['result' => 'failed', 'api_url' => '', 'secret' => 'top-secret-value'], $config);
+        $this->assertSame(['result' => 'failed', 'cancel_result' => '', 'api_url' => '', 'secret' => 'top-secret-value'], $config);
 
         $list = $this->body($this->jsonRequest('GET', '/admin/suppliers?keyword=' . $code, $token));
         $this->assertSame(1, $list['total']);

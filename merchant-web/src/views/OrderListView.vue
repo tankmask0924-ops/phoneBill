@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import StatusTag from '@/components/StatusTag.vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { ArrowDown, DocumentCopy, Download } from '@element-plus/icons-vue'
 import { writeClipboard } from '@/utils/clipboard'
 import { formatDuration, recentDays } from '@/utils/date'
@@ -36,12 +36,43 @@ const STATUS_TIPS: Record<string, string> = {
   abnormal: '订单处理异常，平台正在人工核实，结果出来后会回调通知',
   timeout: '超时未出结果，上游出结果后自动更新并回调通知',
   held: '订单等待平台处理，处理完成后会回调通知',
+  cancelling: '已申请撤单，等上游结果：撤单成功订单失败退款，上游已经充上的照常成功，都会回调通知',
 }
 
-/** 筛选「充值中」时包含异常、超时、等待处理的订单（都还没有结果） */
+/** 还没出结果、没在撤单中的订单可以点撤单；能不能撤（商品没开撤单、通道不支持等）由服务端判断 */
+function cancellable(o: Order): boolean {
+  return !['success', 'failed', 'cancelling'].includes(o.status)
+}
+
+const cancelling = ref(false)
+
+async function cancelOrder(o: Order) {
+  try {
+    await ElMessageBox.confirm(
+      `撤单 ${o.order_no}（${o.mobile}，${o.face_value} 元）？撤单只是向上游申请：撤单成功订单失败并退款，上游已经充上的照常成功，结果都会回调通知。`,
+      '撤单',
+      { type: 'warning', confirmButtonText: '确认撤单' },
+    )
+  } catch {
+    return
+  }
+  cancelling.value = true
+  try {
+    const result = await portalApi.cancelOrder(o.id)
+    ElMessage.success(result.message)
+    if (detail.value?.id === o.id) {
+      detail.value = await portalApi.order(o.id)
+    }
+    await list.load()
+  } finally {
+    cancelling.value = false
+  }
+}
+
+/** 筛选「充值中」时包含异常、超时、等待处理、撤单中的订单（都还没有结果） */
 const statusOptions = toOptions(orderStatusLabels)
-  .filter((o) => !['abnormal', 'timeout', 'held'].includes(o.value))
-  .map((o) => (o.value === 'processing' ? { ...o, label: '充值中（含异常、超时、等待处理）' } : o))
+  .filter((o) => !['abnormal', 'timeout', 'held', 'cancelling'].includes(o.value))
+  .map((o) => (o.value === 'processing' ? { ...o, label: '充值中（含异常、超时、等待处理、撤单中）' } : o))
 
 const list = usePagedList<Order, Filters>(
   (params) =>
@@ -252,9 +283,10 @@ onMounted(async () => {
       <el-table-column label="耗时" width="100" align="right">
         <template #default="{ row }">{{ formatDuration(row.duration) }}</template>
       </el-table-column>
-      <el-table-column label="操作" width="80" fixed="right">
+      <el-table-column label="操作" width="110" fixed="right">
         <template #default="{ row }">
           <el-button link type="primary" @click="openDetail(row as Order)">详情</el-button>
+          <el-button v-if="cancellable(row as Order)" link type="warning" :disabled="cancelling" @click="cancelOrder(row as Order)">撤单</el-button>
         </template>
       </el-table-column>
     </el-table>
@@ -309,6 +341,9 @@ onMounted(async () => {
         </el-table>
       </template>
     </div>
+    <template v-if="detail && cancellable(detail)" #footer>
+      <el-button type="warning" plain :loading="cancelling" @click="cancelOrder(detail)">撤单</el-button>
+    </template>
   </el-dialog>
 </template>
 

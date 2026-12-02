@@ -22,11 +22,13 @@ use App\Security\Encrypter;
 use App\Service\AbstractService;
 use App\Service\Setting\SettingService;
 use App\Supplier\CallbackResult;
+use App\Supplier\CancelResult;
 use App\Supplier\ProvidesUpstreamProducts;
 use App\Supplier\RechargeRequest;
 use App\Supplier\RechargeResult;
 use App\Supplier\SupplierDriverInterface;
 use App\Supplier\SupplierDriverRegistry;
+use App\Supplier\SupportsCancel;
 use App\Supplier\UnclearResultException;
 use App\Supplier\UpstreamProduct;
 use Hyperf\Cache\Annotation\Cacheable;
@@ -77,6 +79,44 @@ class SupplierGateway extends AbstractService
     public function query(Order $order, OrderAttempt $attempt): RechargeResult
     {
         return $this->call('query', $order, $attempt);
+    }
+
+    /**
+     * 这次提交所在的供应商（含已删除的）的驱动能不能撤单。
+     */
+    public function supportsCancel(OrderAttempt $attempt): bool
+    {
+        $supplier = $this->supplierDao->findWithTrashed($attempt->supplier_id);
+
+        return $supplier !== null && $this->driverRegistry->find($supplier->driver) instanceof SupportsCancel;
+    }
+
+    /**
+     * 向上游申请撤掉这次提交。驱动抛异常（网络超时等）一律当没拿到明确答复，不当拒绝。
+     */
+    public function cancel(Order $order, OrderAttempt $attempt): CancelResult
+    {
+        [$supplier, $request] = $this->request($order, $attempt);
+        $driver = $this->driver($supplier);
+        if (! $driver instanceof SupportsCancel) {
+            return CancelResult::rejected('充值通道不支持撤单');
+        }
+        try {
+            $result = $driver->cancel($request);
+        } catch (UnclearResultException $e) {
+            $result = CancelResult::unclear($e->result->message, $e->result->request, $e->result->response);
+        } catch (Throwable $e) {
+            $result = CancelResult::unclear(mb_substr('调用异常：' . $e->getMessage(), 0, 255));
+        }
+        $this->logger()->info('cancel', [
+            'supplier' => $supplier->code,
+            'attempt_no' => $attempt->attempt_no,
+            'status' => $result->status->value,
+            'message' => $result->message,
+            'response' => $result->response === null ? null : mb_substr($result->response, 0, 2000),
+        ]);
+
+        return $result;
     }
 
     public function parseCallback(Supplier $supplier, ServerRequestInterface $request): CallbackResult
@@ -203,24 +243,7 @@ class SupplierGateway extends AbstractService
 
     private function call(string $method, Order $order, OrderAttempt $attempt): RechargeResult
     {
-        // 含已删除的：删除前会检查在途的单，这里兜住检查之后、选路缓存清掉之前提交的单
-        $supplier = $this->supplierDao->findWithTrashed($attempt->supplier_id);
-        $supplierProduct = $this->supplierProductDao->findWithTrashed($attempt->supplier_product_id);
-        if ($supplier === null || $supplierProduct === null) {
-            throw new RuntimeException("尝试 {$attempt->attempt_no} 的供应商或供应商商品不存在");
-        }
-        $request = new RechargeRequest(
-            $attempt->attempt_no,
-            $order->mobile,
-            $order->face_value,
-            $order->operator,
-            $order->province,
-            $supplierProduct->external_code,
-            $this->driverConfig($supplier),
-            $attempt->supplier_order_no,
-            $attempt->cost_price === null ? null : (string) $attempt->cost_price,
-            $attempt->submitted_at?->getTimestamp(),
-        );
+        [$supplier, $request] = $this->request($order, $attempt);
 
         $this->http->forgetLastStatus();
         try {
@@ -243,6 +266,33 @@ class SupplierGateway extends AbstractService
         ]);
 
         return $result;
+    }
+
+    /**
+     * @return array{0: Supplier, 1: RechargeRequest}
+     */
+    private function request(Order $order, OrderAttempt $attempt): array
+    {
+        // 含已删除的：删除前会检查在途的单，这里兜住检查之后、选路缓存清掉之前提交的单
+        $supplier = $this->supplierDao->findWithTrashed($attempt->supplier_id);
+        $supplierProduct = $this->supplierProductDao->findWithTrashed($attempt->supplier_product_id);
+        if ($supplier === null || $supplierProduct === null) {
+            throw new RuntimeException("尝试 {$attempt->attempt_no} 的供应商或供应商商品不存在");
+        }
+        $request = new RechargeRequest(
+            $attempt->attempt_no,
+            $order->mobile,
+            $order->face_value,
+            $order->operator,
+            $order->province,
+            $supplierProduct->external_code,
+            $this->driverConfig($supplier),
+            $attempt->supplier_order_no,
+            $attempt->cost_price === null ? null : (string) $attempt->cost_price,
+            $attempt->submitted_at?->getTimestamp(),
+        );
+
+        return [$supplier, $request];
     }
 
     private function driver(Supplier $supplier): SupplierDriverInterface

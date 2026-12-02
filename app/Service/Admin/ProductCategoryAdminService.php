@@ -30,7 +30,9 @@ use Hyperf\HttpMessage\Exception\HttpException;
  * - 号码限制（0 都表示不限）：周期（自然日）内同一号码最多充几单（所有商户合计、所有状态都算），同时最多几单在充值中，
  *   下单时在 OrderService 里检查；
  * - 压单（hold_orders）：开启后这个分类下的订单供应商明确失败就转压单，不换下一家、不退款，人工重新提交或置失败
- *   （OrderProcessService）。关掉后已经押着的单不动，之后失败的按正常规则换下一家。
+ *   （OrderProcessService）。关掉后已经押着的单不动，之后失败的按正常规则换下一家；
+ * - 撤单（allow_cancel，默认关）：开启后商户可以在开放接口 / 商户后台撤这个分类下充值中的订单（OrderCancelService）。
+ *   关掉后已经在撤单中的单照常等结果。
  */
 class ProductCategoryAdminService extends AbstractService
 {
@@ -62,7 +64,7 @@ class ProductCategoryAdminService extends AbstractService
     }
 
     /**
-     * @param array<string, mixed> $data name / sort / mobile_limit_days / mobile_limit_orders / mobile_limit_processing / hold_orders / remark
+     * @param array<string, mixed> $data name / sort / mobile_limit_days / mobile_limit_orders / mobile_limit_processing / hold_orders / allow_cancel / remark
      * @return array<string, mixed>
      */
     public function create(AdminUser $operator, array $data, ?string $ip): array
@@ -71,7 +73,8 @@ class ProductCategoryAdminService extends AbstractService
         $category = $this->categoryDao->create([
             'name' => $name,
             'sort' => $this->sort($data['sort'] ?? 0),
-            'hold_orders' => $this->holdOrders($data['hold_orders'] ?? false),
+            'hold_orders' => $this->toggle($data['hold_orders'] ?? false, '压单'),
+            'allow_cancel' => $this->toggle($data['allow_cancel'] ?? false, '撤单'),
             'remark' => $this->remark($data['remark'] ?? null),
         ] + $this->mobileLimits($data, null));
         $after = $this->format($category, 0);
@@ -97,7 +100,10 @@ class ProductCategoryAdminService extends AbstractService
             $attrs['sort'] = $this->sort($data['sort']);
         }
         if (array_key_exists('hold_orders', $data)) {
-            $attrs['hold_orders'] = $this->holdOrders($data['hold_orders']);
+            $attrs['hold_orders'] = $this->toggle($data['hold_orders'], '压单');
+        }
+        if (array_key_exists('allow_cancel', $data)) {
+            $attrs['allow_cancel'] = $this->toggle($data['allow_cancel'], '撤单');
         }
         if (array_key_exists('remark', $data)) {
             $attrs['remark'] = $this->remark($data['remark']);
@@ -172,10 +178,10 @@ class ProductCategoryAdminService extends AbstractService
         return (int) $value;
     }
 
-    private function holdOrders(mixed $value): bool
+    private function toggle(mixed $value, string $label): bool
     {
         if (! in_array($value, [true, false, 0, 1, '0', '1'], true)) {
-            throw new HttpException(422, '压单开关只能是开或关');
+            throw new HttpException(422, "{$label}开关只能是开或关");
         }
 
         return (bool) $value;
@@ -225,6 +231,7 @@ class ProductCategoryAdminService extends AbstractService
             'mobile_limit_orders' => $c->mobile_limit_orders ?? 0,
             'mobile_limit_processing' => $c->mobile_limit_processing ?? 0,
             'hold_orders' => (bool) $c->hold_orders,
+            'allow_cancel' => (bool) $c->allow_cancel,
             'remark' => $c->remark,
             'product_count' => $productCount,
             'created_at' => $c->created_at?->toDateTimeString(),

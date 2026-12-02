@@ -23,6 +23,7 @@ use App\Security\OpenApiSigner;
 use App\Service\Order\MerchantNotifyService;
 use App\Service\Order\OrderDispatcher;
 use App\Service\Order\OrderProcessService;
+use App\Supplier\CancelStatus;
 use App\Supplier\Driver\PhoneBillDriver;
 use App\Supplier\RechargeRequest;
 use App\Supplier\RechargeStatus;
@@ -226,6 +227,23 @@ class PhoneBillDriverTest extends HttpTestCase
         // 只有这一家：失败退款
         $this->process()->submit($order->id);
         $this->assertSame(Order::STATUS_FAILED, Order::find($order->id)->status);
+    }
+
+    public function testCancelCallsOpenApiCancel()
+    {
+        $config = ['api_url' => 'https://pb-up.test/', 'app_key' => 'ak', 'app_secret' => 'as'];
+        $request = new RechargeRequest('A0001', '13800138000', 100, 'cmcc', '广东', 'P100', $config);
+        $this->stub((string) json_encode(['code' => 'OK', 'message' => '已提交撤单，请等待结果', 'data' => ['cancel_status' => 'cancelling']]));
+        $this->assertSame(CancelStatus::Accepted, $this->driver()->cancel($request)->status);
+        $sent = $this->http->requests[0];
+        $this->assertSame(['POST_JSON', 'https://pb-up.test/open/v1/cancel'], [$sent['method'], $sent['url']]);
+        $this->assertSame(['A0001', 'ak'], [$sent['payload']['merchant_order_no'], $sent['payload']['app_key']]);
+        $this->assertSame(make(OpenApiSigner::class)->sign(array_diff_key($sent['payload'], ['sign' => 1]), 'as'), $sent['payload']['sign']);
+
+        $this->stub((string) json_encode(['code' => 'CANCEL_REJECTED', 'message' => '当前充值通道不支持撤单', 'data' => null]));
+        $this->assertSame(CancelStatus::Rejected, $this->driver()->cancel($request)->status);
+        $this->stub('error', 500);
+        $this->assertSame(CancelStatus::Unclear, $this->driver()->cancel($request)->status);
     }
 
     /**

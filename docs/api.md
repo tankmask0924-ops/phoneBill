@@ -154,8 +154,10 @@ public static String sign(Map<String, Object> params, String secret) throws Exce
 | `RATE_LIMITED` | 下单太频繁，超出平台给你设的限流（如「每 5 秒最多 1 单」，只限下单接口） | 放慢下单频率，稍后用同一个商户订单号重新提交 |
 | `INSUFFICIENT_BALANCE` | 余额不足（有授信时是可用额度不足，提示如「可用额度不足：余额 -89.50 元，授信 100.00 元，需要 99.50 元」） | 充值后再下单 |
 | `ORDER_NOT_FOUND` | 订单不存在 | |
+| `CANCEL_NOT_ALLOWED` | 撤单接口：这笔订单现在不能撤（商品没开通撤单、订单已出结果、订单正在人工处理、订单正在提交，`message` 里说明是哪一种） | 订单照常处理，等结果通知；「正在提交」的可以稍后再撤 |
+| `CANCEL_REJECTED` | 撤单接口：撤单被拒绝（当前充值通道不支持撤单，或上游拒绝撤单，订单可能已在充值） | 订单照常处理，等结果通知 |
 
-**以上错误都表示订单没有创建、没有扣款**，修正后可以用同一个商户订单号重新提交。
+**以上错误（撤单接口的两个除外）都表示订单没有创建、没有扣款**，修正后可以用同一个商户订单号重新提交。
 
 **HTTP 状态码不是 200、响应无法解析、网络超时**时，说明结果未知：下单接口请用**同一个商户订单号**重新提交或查单确认（见 3.1 幂等），不要当作失败。
 
@@ -165,6 +167,7 @@ public static String sign(Map<String, Object> params, String secret) throws Exce
 |---|---|---|
 | 下单 | POST | `{BASE}/open/v1/recharge` |
 | 查单 | GET | `{BASE}/open/v1/order` |
+| 撤单 | POST | `{BASE}/open/v1/cancel` |
 | 查余额 | GET | `{BASE}/open/v1/balance` |
 | 查商品 | GET | `{BASE}/open/v1/products` |
 
@@ -286,9 +289,32 @@ GET {BASE}/open/v1/order?app_key=ak_demo&merchant_order_no=M20261010001&timestam
 | `face_value` | int | 面值（元） |
 | `amount` | string | 扣款金额（元，两位小数） |
 | `status` | string | `processing` 充值中 / `success` 成功 / `failed` 失败（已退款） |
-| `fail_reason` | string \| null | 失败原因，仅失败时有值：`充值失败` / `暂无可用充值通道` / `订单已冲正` |
+| `fail_reason` | string \| null | 失败原因，仅失败时有值：`充值失败` / `暂无可用充值通道` / `订单已冲正` / `订单已撤单` |
 | `created_at` | string | 下单时间，`yyyy-MM-dd HH:mm:ss` |
 | `finished_at` | string \| null | 完成时间，充值中为 null |
+
+### 3.6 撤单
+
+`POST {BASE}/open/v1/cancel`，撤掉一笔还没出结果的订单。**只有平台为你开通了撤单的商品才能撤**（不能撤时返回 `CANCEL_NOT_ALLOWED`）。
+
+| 参数 | 必填 | 说明 |
+|---|---|---|
+| `order_no` | 二选一 | 平台订单号 |
+| `merchant_order_no` | 二选一 | 你的订单号 |
+
+```json
+{"code": "OK", "message": "已提交撤单，请等待结果", "data": {"order_no": "2026101012000038271946", "merchant_order_no": "M20261010001", "cancel_status": "cancelling"}}
+```
+
+| `cancel_status` | 说明 |
+|---|---|
+| `cancelling` | 已向上游申请撤单，**订单仍是 `processing`**，最终结果按结果通知（第 4 节）为准：撤单成功订单 `failed`（已退款，`fail_reason` 为 `订单已撤单`）；上游已经充上的照常 `success` |
+| `cancelled` | 订单还没提交给上游，已直接失败并退款，随后会收到 `failed` 通知 |
+
+- 撤单只是申请，**不代表一定撤得住**：返回 `OK` 后请继续等结果通知，不要直接当失败处理。
+- 同一笔订单撤单中时再撤，直接返回 `cancelling`；被拒绝（`CANCEL_REJECTED`）后可以再试。
+- 当前充值通道不支持撤单、上游拒绝撤单时返回 `CANCEL_REJECTED`，订单照常处理。
+- 商户后台「订单记录」里也能撤单，撤单中的订单显示「撤单中」。
 
 ## 4. 结果通知
 
@@ -328,6 +354,7 @@ amount=99.50&app_key=ak_demo&created_at=2026-10-10 12:00:00&face_value=100&finis
 - 否则平台会在 1、5、15、30、60 分钟后重试，加上第一次共通知 6 次。
 - 同一订单可能收到多次通知，请按 `order_no` 做幂等处理，以通知里的最新状态为准。
 - 极少数情况下（供应商事后撤销），**成功的订单会被改为失败并退款**，平台会再通知一次 `failed`。
+- 申请过撤单的订单也照常通知：撤单成功是 `failed`，没撤住是 `success`。
 - 平台人工补发通知时，订单可能还没有结果，这时通知里的 `status` 是 `processing`：**不要当失败处理**，也照常返回 `success`，最终结果会再通知。
 
 ## 5. 对接建议

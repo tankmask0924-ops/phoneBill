@@ -22,6 +22,7 @@ use App\Security\Encrypter;
 use App\Security\OpenApiSigner;
 use App\Service\Order\OrderDispatcher;
 use App\Service\Order\OrderProcessService;
+use App\Supplier\CancelStatus;
 use App\Supplier\Driver\YbDriver;
 use App\Supplier\RechargeRequest;
 use App\Supplier\RechargeStatus;
@@ -272,6 +273,22 @@ class YbDriverTest extends HttpTestCase
         $this->assertSame(OrderAttempt::STATUS_FAILED, OrderAttempt::find($attempt->id)->status);
         $this->process()->submit($order->id);
         $this->assertSame(Order::STATUS_FAILED, Order::find($order->id)->status);
+    }
+
+    public function testCancelUsesSaleOrderCancel()
+    {
+        $this->respond(['Status' => ['Code' => 'success', 'Msg' => '撤单申请受理中，等待回调通知']]);
+        $this->assertSame(CancelStatus::Accepted, $this->driver()->cancel($this->request())->status);
+        $form = $this->http->requests[0]['payload'];
+        $expected = ['Method' => 'SaleOrder.Cancel', 'CustomerID' => '10789', 'OrderNo' => 'A0001'];
+        $this->assertSame($expected + ['Sign' => YbDriver::sign($expected, 'yb_key')], $form);
+
+        $this->respond(['Status' => ['Code' => 'fail', 'Msg' => '订单已完成，无法撤单']]);
+        $result = $this->driver()->cancel($this->request());
+        $this->assertSame(CancelStatus::Rejected, $result->status);
+        $this->assertStringContainsString('无法撤单', $result->message);
+        $this->http->responses = [['status' => 500, 'body' => '']];
+        $this->assertSame(CancelStatus::Unclear, $this->driver()->cancel($this->request())->status);
     }
 
     /**

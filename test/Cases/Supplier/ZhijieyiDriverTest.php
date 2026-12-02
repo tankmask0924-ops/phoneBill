@@ -22,6 +22,7 @@ use App\Security\Encrypter;
 use App\Security\OpenApiSigner;
 use App\Service\Order\OrderDispatcher;
 use App\Service\Order\OrderProcessService;
+use App\Supplier\CancelStatus;
 use App\Supplier\Driver\ZhijieyiDriver;
 use App\Supplier\RechargeRequest;
 use App\Supplier\RechargeResult;
@@ -212,6 +213,24 @@ class ZhijieyiDriverTest extends HttpTestCase
         // 只有这一家：失败退款
         $this->process()->submit($order->id);
         $this->assertSame(Order::STATUS_FAILED, Order::find($order->id)->status);
+    }
+
+    public function testCancelStopsOrder()
+    {
+        $request = new RechargeRequest('A0001', '13800138000', 100, 'cmcc', '广东', '5ceffa0e5e7e', self::CONFIG, null, null, 1767225600);
+        $this->respond(['code' => 1, 'msg' => '成功', 'data' => ['stop_status' => 1]]);
+        $this->assertSame(CancelStatus::Accepted, $this->driver()->cancel($request)->status);
+        $sent = $this->http->requests[0];
+        $this->assertSame(['POST_FORM', 'https://zjy.test/stopOrder'], [$sent['method'], $sent['url']]);
+        $this->assertSame(['A0001', ZhijieyiDriver::beijingTime(1767225600)], [$sent['payload']['mchOrderNo'], $sent['payload']['createTime']]);
+        $this->assertSame(ZhijieyiDriver::sign(array_diff_key($sent['payload'], ['sign' => 1]), 'zjy_key'), $sent['payload']['sign']);
+
+        $this->respond(['code' => 1, 'msg' => '成功', 'data' => ['stop_status' => 0]]);
+        $this->assertSame(CancelStatus::Rejected, $this->driver()->cancel($request)->status);
+        $this->respond(['code' => 3, 'msg' => '订单不存在']);
+        $this->assertSame(CancelStatus::Rejected, $this->driver()->cancel($request)->status);
+        $this->respond(['code' => 9999, 'msg' => '系统异常']);
+        $this->assertSame(CancelStatus::Unclear, $this->driver()->cancel($request)->status);
     }
 
     /**

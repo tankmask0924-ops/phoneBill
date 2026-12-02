@@ -15,7 +15,7 @@ const dialogVisible = ref(false)
 const editing = ref<ProductCategory | null>(null)
 const saving = ref(false)
 const formRef = ref<FormInstance>()
-const form = reactive({ name: '', sort: 0, mobile_limit_days: 0, mobile_limit_orders: 0, mobile_limit_processing: 0, hold_orders: false, remark: '' })
+const form = reactive({ name: '', sort: 0, mobile_limit_days: 0, mobile_limit_orders: 0, mobile_limit_processing: 0, hold_orders: false, allow_cancel: false, remark: '' })
 
 /** 列表里的号码限制，如「1 天 1 单 / 同时 1 单」 */
 function limitText(c: ProductCategory): string {
@@ -59,7 +59,7 @@ async function load() {
 
 function openCreate() {
   editing.value = null
-  Object.assign(form, { name: '', sort: 0, mobile_limit_days: 0, mobile_limit_orders: 0, mobile_limit_processing: 0, hold_orders: false, remark: '' })
+  Object.assign(form, { name: '', sort: 0, mobile_limit_days: 0, mobile_limit_orders: 0, mobile_limit_processing: 0, hold_orders: false, allow_cancel: false, remark: '' })
   dialogVisible.value = true
 }
 
@@ -72,6 +72,7 @@ function openEdit(row: ProductCategory) {
     mobile_limit_orders: row.mobile_limit_orders,
     mobile_limit_processing: row.mobile_limit_processing,
     hold_orders: row.hold_orders,
+    allow_cancel: row.allow_cancel,
     remark: row.remark ?? '',
   })
   dialogVisible.value = true
@@ -141,6 +142,12 @@ onMounted(async () => {
           <span v-else class="muted">关闭</span>
         </template>
       </el-table-column>
+      <el-table-column label="撤单" width="80" align="center">
+        <template #default="{ row }">
+          <el-tag v-if="row.allow_cancel" type="success" size="small">开启</el-tag>
+          <span v-else class="muted">关闭</span>
+        </template>
+      </el-table-column>
       <el-table-column label="备注" min-width="160">
         <template #default="{ row }">{{ row.remark ?? '' }}</template>
       </el-table-column>
@@ -183,6 +190,12 @@ onMounted(async () => {
       <el-form-item label="开启压单">
         <el-switch v-model="form.hold_orders" />
         <span class="hint">开启后，供应商明确失败就压单：不换下一家、不退款，由人工重新提交或置失败</span>
+      </el-form-item>
+
+      <div class="section-title">撤单</div>
+      <el-form-item label="允许商户撤单">
+        <el-switch v-model="form.allow_cancel" />
+        <span class="hint">开启后，商户可以在开放接口和商户后台撤这个分类下充值中的订单；充值通道不支持撤单的会被拒绝</span>
       </el-form-item>
 
       <div class="section-title">

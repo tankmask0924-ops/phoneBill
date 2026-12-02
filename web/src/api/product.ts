@@ -180,6 +180,8 @@ export interface ProductCategory {
   mobile_limit_processing: number
   /** 压单：供应商明确失败时订单转压单，不换下一家、不退款，人工重新提交或置失败 */
   hold_orders: boolean
+  /** 撤单：开启后商户可以在开放接口 / 商户后台撤这个分类下充值中的订单 */
+  allow_cancel: boolean
   remark: string | null
   /** 用这个分类的平台商品数，大于 0 时不能删除 */
   product_count: number
@@ -194,6 +196,7 @@ export interface ProductCategoryForm {
   mobile_limit_orders: number
   mobile_limit_processing: number
   hold_orders: boolean
+  allow_cancel: boolean
   remark: string
 }
 

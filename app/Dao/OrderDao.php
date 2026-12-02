@@ -290,12 +290,46 @@ class OrderDao extends AbstractDao
      * 带条件的状态变更：只有当前状态在 $from 里才改，返回是否改成功（并发时只有一方成功）。
      * $to 必须和 $from 里的状态都不一样：MySQL 对值没变的行不算影响行数，会被当成没改成功。
      *
+     * 改成成功 / 失败时顺带了结撤单中的状态（不管从哪条路径出的结果）：失败 → 已撤单，成功 → 撤单失败（上游已经充上）。
+     *
      * @param list<string> $from
      * @param array<string, mixed> $attrs 一起更新的其他字段
      */
     public function transition(int $id, array $from, string $to, array $attrs = []): bool
     {
+        $outcome = match ($to) {
+            Order::STATUS_FAILED => Order::CANCEL_CANCELLED,
+            Order::STATUS_SUCCESS => Order::CANCEL_REJECTED,
+            default => null,
+        };
+        if ($outcome !== null && ! array_key_exists('cancel_status', $attrs)) {
+            $attrs['cancel_status'] = Db::raw("case when cancel_status = '" . Order::CANCEL_CANCELLING . "' then '{$outcome}' else cancel_status end");
+        }
+
         return $this->newQuery()->where('id', $id)->whereIn('status', $from)->update(['status' => $to] + $attrs) === 1;
+    }
+
+    /**
+     * 标记撤单中（订单状态不变）：只有还在 $from 里、而且不在撤单中的才标，返回是否标上了。
+     *
+     * @param list<string> $from
+     */
+    public function markCancelling(int $id, array $from): bool
+    {
+        return $this->newQuery()->where('id', $id)->whereIn('status', $from)
+            ->where(static fn ($q) => $q->whereNull('cancel_status')->orWhere('cancel_status', '!=', Order::CANCEL_CANCELLING))
+            ->update(['cancel_status' => Order::CANCEL_CANCELLING, 'cancel_requested_at' => date('Y-m-d H:i:s')]) === 1;
+    }
+
+    /**
+     * 上游拒绝撤单：撤单中 → 撤单失败（订单已经出结果的不动，结果那边已经了结过）。
+     *
+     * @param list<string> $unfinished
+     */
+    public function markCancelRejected(int $id, array $unfinished): bool
+    {
+        return $this->newQuery()->where('id', $id)->whereIn('status', $unfinished)->where('cancel_status', Order::CANCEL_CANCELLING)
+            ->update(['cancel_status' => Order::CANCEL_REJECTED]) === 1;
     }
 
     /**

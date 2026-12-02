@@ -23,6 +23,7 @@ use App\Security\OpenApiSigner;
 use App\Service\Order\OrderDispatcher;
 use App\Service\Order\OrderProcessService;
 use App\Service\Order\OrderService;
+use App\Supplier\CancelStatus;
 use App\Supplier\Driver\ShangtengDriver;
 use App\Supplier\RechargeRequest;
 use App\Supplier\RechargeStatus;
@@ -273,6 +274,22 @@ class ShangtengDriverTest extends HttpTestCase
         $this->assertStringContainsString('号码已停机', $order->fail_reason);
         $this->assertSame(1, OrderAttempt::where('order_id', $order->id)->count());
         $this->assertSame('200.00', Merchant::find($merchant->id)->balance);
+    }
+
+    public function testCancelClosesOrderByAttemptNo()
+    {
+        $this->respond(['status' => 200, 'msg' => '取消成功']);
+        $result = $this->driver()->cancel($this->request());
+        $this->assertSame(CancelStatus::Accepted, $result->status);
+        $sent = $this->http->requests[0];
+        $this->assertSame('https://st.test/api/Order/close', $sent['url']);
+        $this->assertSame(['external_orderno' => 'A0001'], json_decode($sent['payload']['body'], true));
+        $this->assertSame(sha1($sent['payload']['headers']['Timestamp'] . $sent['payload']['body'] . 'st_key'), $sent['payload']['headers']['Sign']);
+
+        $this->respond(['status' => 400, 'msg' => '订单已完成']);
+        $this->assertSame(CancelStatus::Rejected, $this->driver()->cancel($this->request())->status);
+        $this->http->responses = [['status' => 502, 'body' => 'Bad Gateway']];
+        $this->assertSame(CancelStatus::Unclear, $this->driver()->cancel($this->request())->status);
     }
 
     /**

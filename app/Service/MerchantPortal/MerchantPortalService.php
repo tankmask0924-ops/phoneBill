@@ -20,24 +20,29 @@ use App\Dao\ProductCategoryDao;
 use App\Dao\ProductDao;
 use App\Enum\Operator;
 use App\Enum\Province;
+use App\Exception\OrderCancelException;
 use App\Model\Merchant;
 use App\Model\MerchantBalanceLog;
+use App\Model\MerchantUser;
 use App\Model\Order;
+use App\Model\OrderCancel;
 use App\Service\AbstractService;
 use App\Service\FiltersByDateRange;
 use App\Service\FiltersByMobiles;
 use App\Service\Merchant\MerchantCatalogService;
 use App\Service\Merchant\MerchantPriceLogService;
 use App\Service\Merchant\MerchantPricePlanService;
+use App\Service\Order\OrderCancelService;
 use App\Service\Order\OrderService;
 use App\Service\Product\ProductStatsService;
 use App\Support\Mobile;
 use Hyperf\Database\Model\Builder;
 use Hyperf\Di\Annotation\Inject;
 use Hyperf\HttpMessage\Exception\HttpException;
+use Hyperf\Logger\LoggerFactory;
 
 /**
- * 商户后台（只读）：首页、订单记录、资金流水、账户（docs/project.md 5.1）。
+ * 商户后台：首页、订单记录、资金流水、账户（docs/project.md 5.1），只读，只有撤单（见 cancelOrder()）会改订单。
  *
  * 所有查询都按调用方传入的 Merchant 过滤（来自登录态，见 MerchantAuthMiddleware）；
  * 不返回成本、供应商等平台内部信息，订单状态按商户视角显示（等待中是 processing），异常的显示为 abnormal（见 presentOrders()）。
@@ -96,6 +101,12 @@ class MerchantPortalService extends AbstractService
 
     #[Inject]
     protected MerchantPricePlanService $pricePlanService;
+
+    #[Inject]
+    protected OrderCancelService $cancelService;
+
+    #[Inject]
+    protected LoggerFactory $loggerFactory;
 
     /**
      * @return array<string, mixed>
@@ -204,6 +215,30 @@ class MerchantPortalService extends AbstractService
                     'created_at' => $l->created_at?->toDateTimeString(),
                 ])->values()->all(),
         ];
+    }
+
+    /**
+     * 撤单（规则见 OrderCancelService）：商品分类要开了撤单。撤不了的返回 422 和原因（不带供应商返回的内容），
+     * 受理了的返回撤单中，没提交出去的直接失败退款返回已撤单。操作记到 merchant 日志渠道。
+     *
+     * @return array{cancel_status: string, message: string, order: array<string, mixed>}
+     */
+    public function cancelOrder(Merchant $merchant, MerchantUser $user, int $id): array
+    {
+        $order = $this->orderDao->find($id);
+        if ($order === null || $order->merchant_id !== $merchant->id) {
+            throw new HttpException(404, '订单不存在');
+        }
+        try {
+            $outcome = $this->cancelService->cancel($order, OrderCancel::SOURCE_MERCHANT, $user->id, null, true);
+        } catch (OrderCancelException $e) {
+            $this->loggerFactory->get('merchant')->info('商户后台撤单被拒', ['merchant_id' => $merchant->id, 'user_id' => $user->id, 'order_no' => $order->order_no, 'reason' => $e->detail ?? $e->getMessage()]);
+
+            throw new HttpException(422, $e->getMessage());
+        }
+        $this->loggerFactory->get('merchant')->info('商户后台撤单', ['merchant_id' => $merchant->id, 'user_id' => $user->id, 'order_no' => $order->order_no] + $outcome);
+
+        return $outcome + ['order' => $this->presentOrders([$this->orderDao->find($order->id)])[0]];
     }
 
     /**
@@ -354,7 +389,7 @@ class MerchantPortalService extends AbstractService
 
     /**
      * 商户后台（列表、详情、导出）看到的订单：平台这边异常、商户这边还没出结果的，状态显示为 abnormal（见 Order::abnormalForMerchant()）；
-     * 超时的显示为 timeout（上游出结果后自动更新并回调）；等待处理（压单）的显示为 held。
+     * 超时的显示为 timeout（上游出结果后自动更新并回调）；等待处理（压单）的显示为 held；撤单中的显示为 cancelling。
      * 只用于商户后台；开放接口查单、回调用 OrderService::present()，异常、超时、等待处理仍然是 processing。
      *
      * @param list<Order> $orders
@@ -368,7 +403,10 @@ class MerchantPortalService extends AbstractService
             // 来源、批次号只在后台展示，不放进 OrderService::present()（开放接口查单和回调通知用的，加字段会改变签名内容）
             $presented = ['id' => $o->id, 'product_name' => $o->product_name, 'province' => $o->province, 'source' => $o->source, 'batch_no' => $o->batch_no]
                 + $this->orderService->present($o);
-            if ($o->abnormalForMerchant(isset($unclear[$o->id]))) {
+            if ($o->isCancelling()) {
+                // 撤单中：已向上游申请撤单，等结果（撤成了失败退款，没撤成照常成功）
+                $presented['status'] = 'cancelling';
+            } elseif ($o->abnormalForMerchant(isset($unclear[$o->id]))) {
                 $presented['status'] = 'abnormal';
             } elseif (in_array($o->status, [Order::STATUS_TIMEOUT, Order::STATUS_HELD], true)) {
                 $presented['status'] = $o->status;

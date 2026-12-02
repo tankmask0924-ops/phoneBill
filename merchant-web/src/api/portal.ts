@@ -38,7 +38,7 @@ export interface Order {
   province: string
   face_value: number
   amount: string
-  /** processing 充值中 / abnormal 异常（平台正在人工核实）/ timeout 超时（上游出结果后自动更新）/ held 等待处理（平台人工处理），这三个只在商户后台的订单记录里有 / success 成功 / failed 失败（已退款） */
+  /** processing 充值中 / abnormal 异常（平台正在人工核实）/ timeout 超时（上游出结果后自动更新）/ held 等待处理（平台人工处理）/ cancelling 撤单中（已向上游申请撤单，等结果），这几个只在商户后台的订单记录里有 / success 成功 / failed 失败（已退款） */
   status: string
   fail_reason: string | null
   created_at: string | null
@@ -371,6 +371,9 @@ export const portalApi = {
   orders: (params: Query) => http.get<Paged<Order> & { summary: OrderSummary }>('/merchant/orders', params),
   orderFilterOptions: () => http.get<OrderFilterOptions>('/merchant/order-filter-options'),
   order: (id: number) => http.get<OrderDetail>(`/merchant/orders/${id}`),
+  /** 撤单：商品开了撤单才能撤；cancelling 已申请、等上游结果，cancelled 没提交出去，已直接失败退款；撤不了的 422 带原因 */
+  cancelOrder: (id: number) =>
+    http.post<{ cancel_status: 'cancelling' | 'cancelled'; message: string; order: Order }>(`/merchant/orders/${id}/cancel`),
   balanceLogs: (params: Query) => http.get<Paged<BalanceLog>>('/merchant/balance-logs', params),
   account: () => http.get<Account>('/merchant/account'),
   priceTrend: (productId: number, operator: string, days = 90) =>

@@ -14,9 +14,11 @@ namespace App\Supplier\Driver;
 
 use App\Network\HttpClient;
 use App\Supplier\CallbackResult;
+use App\Supplier\CancelResult;
 use App\Supplier\RechargeRequest;
 use App\Supplier\RechargeResult;
 use App\Supplier\SupplierDriverInterface;
+use App\Supplier\SupportsCancel;
 use Hyperf\Di\Annotation\Inject;
 use Hyperf\Support\Network;
 use Psr\Http\Message\ServerRequestInterface;
@@ -24,7 +26,7 @@ use RuntimeException;
 use Throwable;
 
 /**
- * YB 接口，文档见 docs/YB接口文档-2026.md（最后是对接方式和结果判定表）。只接话费：下单、查单、余额、回调；不接撤单。
+ * YB 接口，文档见 docs/YB接口文档-2026.md（最后是对接方式和结果判定表）。只接话费：下单、查单、余额、回调、撤单。
  *
  * - 所有接口同一个地址，表单 POST，按 Method 区分；OrderNo 传提交单号 attempt_no，ProductID 传供应商商品编码，
  *   Account 传手机号，BuyNum 固定 1，ChargeWay / Game / Zone / Server 传空串，CustomerSalePrice 固定传 0（不让上游校验进价），
@@ -36,14 +38,17 @@ use Throwable;
  * - 查单 Status 1 成功、-1 失败、其他处理中；返回的 OrderNo 必须是提交单号；
  *   「无该订单信息」按文档：提交不满 5 分钟只记录，满 5 分钟仍查不到判失败（上游没收到这笔单）；
  * - 回调是 JSON，签名 md5(OrderNo=&OrderStatus=&key=)，OrderStatus 1 / -1 才处理订单，验签通过回 SUCCESS。
+ * - 撤单 SaleOrder.Cancel：Code=success 只表示受理（文档：不要直接把订单处理失败），fail 是拒绝，结果等回调 / 查单；
  */
-class YbDriver implements SupplierDriverInterface
+class YbDriver implements SupplierDriverInterface, SupportsCancel
 {
     private const METHOD_BUY = 'Product.ApiBuyYB';
 
     private const METHOD_QUERY = 'SaleOrder.OrderInfoYB';
 
     private const METHOD_BALANCE = 'Customer.CustomerInfo';
+
+    private const METHOD_CANCEL = 'SaleOrder.Cancel';
 
     private const CODE_OK = 'success';
 
@@ -154,6 +159,21 @@ class YbDriver implements SupplierDriverInterface
             self::STATUS_SUCCESS => RechargeResult::success($orderNo, null, $sent, $response['body']),
             self::STATUS_FAILED => RechargeResult::failed($note ?? '上游充值失败', $orderNo, $sent, $response['body']),
             default => RechargeResult::processing($orderNo, null, $sent, $response['body']),
+        };
+    }
+
+    /**
+     * 撤单申请：success 只是受理，最终结果等回调 / 查单；fail 是上游拒绝（比如订单已完成）。
+     */
+    public function cancel(RechargeRequest $request): CancelResult
+    {
+        [$sent, $response] = $this->call($request->config, self::METHOD_CANCEL, ['OrderNo' => $request->attemptNo]);
+        $body = $this->decode($response['body']);
+
+        return match ($body['code'] ?? null) {
+            self::CODE_OK => CancelResult::accepted($this->describe($body, $response), $sent, $response['body']),
+            'fail' => CancelResult::rejected($this->describe($body, $response), $sent, $response['body']),
+            default => CancelResult::unclear('撤单没拿到上游明确答复：' . $this->describe($body, $response), $sent, $response['body']),
         };
     }
 

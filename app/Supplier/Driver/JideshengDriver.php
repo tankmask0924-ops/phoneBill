@@ -15,10 +15,12 @@ namespace App\Supplier\Driver;
 use App\Enum\Operator;
 use App\Network\HttpClient;
 use App\Supplier\CallbackResult;
+use App\Supplier\CancelResult;
 use App\Supplier\ProvidesUpstreamProducts;
 use App\Supplier\RechargeRequest;
 use App\Supplier\RechargeResult;
 use App\Supplier\SupplierDriverInterface;
+use App\Supplier\SupportsCancel;
 use App\Supplier\UnclearResultException;
 use App\Supplier\UpstreamProduct;
 use Hyperf\Di\Annotation\Inject;
@@ -36,8 +38,10 @@ use Throwable;
  *   其他 code 判失败换下一家；网络异常、返回无法解析或没有 code（没拿到返回值）转异常人工处理；
  * - 查单 / 回调 orderStatus SUCCESS 成功、FAILED 失败（含撤单退款、返销），CREATED / PROCESSING / PENDING_SUPPLEMENT 和其他处理中；
  * - 查单 2003 查不到这笔订单只记录（标记查无此单，异常订单人工查单时据此置失败）；其他报错按没拿到明确结果处理。
+ * - 撤单 /open/v1/cancel 按 clientOrderNo：code=0 受理（finished=true 已失败退款，false 本轮结束后失败退款），
+ *   3001 是 5 秒内重复提交（上一次已受理），9000 服务错误拿不准，其他 code（3006 撤单失败、2003 查不到等）是拒绝；
  */
-class JideshengDriver implements SupplierDriverInterface, ProvidesUpstreamProducts
+class JideshengDriver implements SupplierDriverInterface, ProvidesUpstreamProducts, SupportsCancel
 {
     private const PATH_CHECKOUT = '/open/v1/checkout';
 
@@ -46,6 +50,8 @@ class JideshengDriver implements SupplierDriverInterface, ProvidesUpstreamProduc
     private const PATH_ACCOUNTS = '/open/v1/accounts';
 
     private const PATH_CATALOG = '/open/v1/catalog';
+
+    private const PATH_CANCEL = '/open/v1/cancel';
 
     private const CODE_OK = '0';
 
@@ -138,6 +144,21 @@ class JideshengDriver implements SupplierDriverInterface, ProvidesUpstreamProduc
         }
 
         return $this->conclude($order, $this->orderNo($order) ?? $request->supplierOrderNo, $sent, $response['body']);
+    }
+
+    /**
+     * 撤单：code=0 受理（之后查单为 FAILED），3001 重复提交按受理，9000 和没拿到返回拿不准，其他 code 是拒绝。
+     */
+    public function cancel(RechargeRequest $request): CancelResult
+    {
+        [$sent, $response] = $this->call($request->config, self::PATH_CANCEL, ['clientOrderNo' => $request->attemptNo]);
+        $body = $this->decode($response['body']);
+
+        return match ($body['code'] ?? null) {
+            self::CODE_OK, self::CODE_DUPLICATE => CancelResult::accepted($this->describe($body, $response), $sent, $response['body']),
+            null, self::CODE_SERVER_ERROR => CancelResult::unclear('撤单没拿到上游明确答复：' . $this->describe($body, $response), $sent, $response['body']),
+            default => CancelResult::rejected($this->describe($body, $response), $sent, $response['body']),
+        };
     }
 
     public function parseCallback(ServerRequestInterface $request, array $config): CallbackResult

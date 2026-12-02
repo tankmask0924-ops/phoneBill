@@ -27,7 +27,7 @@ use Hyperf\HttpServer\Annotation\PostMapping;
 use Hyperf\HttpServer\Annotation\PutMapping;
 
 /**
- * 商户后台：首页、订单记录、资金流水、账户（只读，规则见 MerchantPortalService）；
+ * 商户后台：首页、订单记录、资金流水、账户（只读，规则见 MerchantPortalService）、撤单；
  * 自己改 IP 白名单、重置签名密钥、设余额提醒阈值（见 MerchantAccountService）。
  */
 #[Controller(prefix: '/merchant')]
@@ -65,6 +65,15 @@ class PortalController extends AbstractController
     public function order(int $id): array
     {
         return $this->portalService->order($this->merchant(), $id);
+    }
+
+    /**
+     * 撤单：商品分类开了撤单才能撤，规则见 OrderCancelService。
+     */
+    #[PostMapping(path: 'orders/{id:\d+}/cancel')]
+    public function cancelOrder(int $id): array
+    {
+        return $this->portalService->cancelOrder($this->merchant(), $this->user(), $id);
     }
 
     #[GetMapping(path: 'balance-logs')]

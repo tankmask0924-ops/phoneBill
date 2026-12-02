@@ -13,11 +13,13 @@ declare(strict_types=1);
 namespace App\Supplier\Driver;
 
 use App\Supplier\CallbackResult;
+use App\Supplier\CancelResult;
 use App\Supplier\ProvidesUpstreamProducts;
 use App\Supplier\RechargeRequest;
 use App\Supplier\RechargeResult;
 use App\Supplier\RechargeStatus;
 use App\Supplier\SupplierDriverInterface;
+use App\Supplier\SupportsCancel;
 use App\Supplier\UpstreamProduct;
 use Psr\Http\Message\ServerRequestInterface;
 use RuntimeException;
@@ -28,9 +30,10 @@ use Swoole\Coroutine;
  *
  * - 充值、查单按接口参数里的「模拟结果」返回；选「超时」时充值、查余额直接抛异常（模拟网络超时），查单返回处理中；
  * - 回调：POST JSON {"attempt_no": "...", "status": "success|failed", "message": "..."}，回 ok；
+ * - 撤单按「模拟撤单结果」返回（默认受理），选「超时」时抛异常；
  * - 商品列表返回固定的几个模拟商品，含一个下架的。
  */
-class MockDriver implements SupplierDriverInterface, ProvidesUpstreamProducts
+class MockDriver implements SupplierDriverInterface, ProvidesUpstreamProducts, SupportsCancel
 {
     public function code(): string
     {
@@ -58,6 +61,17 @@ class MockDriver implements SupplierDriverInterface, ProvidesUpstreamProducts
                     ['value' => 'slow', 'label' => '1 秒后成功（压测用，模拟真实供应商耗时）'],
                 ],
             ],
+            [
+                'key' => 'cancel_result',
+                'label' => '模拟撤单结果',
+                'type' => 'select',
+                'required' => false,
+                'options' => [
+                    ['value' => 'accepted', 'label' => '受理'],
+                    ['value' => 'rejected', 'label' => '拒绝'],
+                    ['value' => 'timeout', 'label' => '超时'],
+                ],
+            ],
             ['key' => 'api_url', 'label' => '接口地址', 'type' => 'text', 'required' => false],
             ['key' => 'secret', 'label' => '密钥', 'type' => 'secret', 'required' => false],
         ];
@@ -82,6 +96,17 @@ class MockDriver implements SupplierDriverInterface, ProvidesUpstreamProducts
             'failed' => RechargeResult::failed('模拟失败', $request->supplierOrderNo),
             'success', 'slow' => RechargeResult::success($request->supplierOrderNo),
             default => RechargeResult::processing($request->supplierOrderNo),
+        };
+    }
+
+    public function cancel(RechargeRequest $request): CancelResult
+    {
+        $raw = json_encode(['order_no' => $request->attemptNo]);
+
+        return match ($request->config['cancel_result'] ?? 'accepted') {
+            'rejected' => CancelResult::rejected('模拟拒绝撤单', $raw, '{"code":"REJECTED"}'),
+            'timeout' => throw new RuntimeException('模拟超时'),
+            default => CancelResult::accepted('模拟受理撤单', $raw, '{"code":"ACCEPTED"}'),
         };
     }
 

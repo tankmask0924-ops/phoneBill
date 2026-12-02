@@ -39,6 +39,10 @@ export interface Order {
   /** 为什么标异常，没标时为 null */
   abnormal_reason: string | null
   fail_reason: string | null
+  /** 撤单：cancelling 撤单中 / cancelled 已撤单 / rejected 撤单失败，没申请过为 null；订单状态本身不因撤单改变 */
+  cancel_status: string | null
+  /** 最近一次申请撤单的时间 */
+  cancel_requested_at: string | null
   notify_status: string
   notified_at: string | null
   /** 人工处理单：提交时接口异常，查单结果只记录；上游回调明确成功 / 失败时交回正常流程 */
@@ -110,6 +114,21 @@ export interface OrderDetail extends Order {
     created_at: string | null
   }[]
   balance_logs: { type: string; amount: string; balance_after: string; created_at: string | null }[]
+  /** 每次撤单请求的记录（含发给上游的请求和返回） */
+  cancels: OrderCancelRecord[]
+}
+
+/** 一次撤单请求：source 谁撤的，status accepted 上游受理 / rejected 被拒绝 / unclear 没拿到明确答复 / local 没提交出去，本地直接失败退款 */
+export interface OrderCancelRecord {
+  id: number
+  attempt_no: string | null
+  source: string
+  reason: string | null
+  status: string
+  message: string | null
+  request: string | null
+  response: string | null
+  created_at: string | null
 }
 
 /** 手动补单可选的供应商商品 */
@@ -160,6 +179,9 @@ export const orderApi = {
   confirmSuccess: (id: number, remark: string) => http.post<OrderDetail>(`/admin/orders/${id}/success`, { remark }),
   confirmFailed: (id: number, remark: string) => http.post<OrderDetail>(`/admin/orders/${id}/fail`, { remark }),
   reverse: (id: number, remark: string) => http.post<OrderDetail>(`/admin/orders/${id}/reverse`, { remark }),
+  /** 撤单：向上游申请撤单（没提交出去的直接失败退款），不受商品分类撤单开关限制；被拒绝时 422 带上游原话 */
+  cancel: (id: number, remark: string) =>
+    http.post<{ cancel_status: string; message: string; order: OrderDetail }>(`/admin/orders/${id}/cancel`, { remark }),
   /** 手动回调：订单按选的结果改（失败退款，失败改成功重新扣款），再推给商户 */
   manualNotify: (id: number, result: NotifyResult, remark: string) =>
     http.post<OrderDetail>(`/admin/orders/${id}/notify`, { result, remark }),

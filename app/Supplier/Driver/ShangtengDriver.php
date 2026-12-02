@@ -15,10 +15,12 @@ namespace App\Supplier\Driver;
 use App\Enum\Operator;
 use App\Network\HttpClient;
 use App\Supplier\CallbackResult;
+use App\Supplier\CancelResult;
 use App\Supplier\ProvidesUpstreamProducts;
 use App\Supplier\RechargeRequest;
 use App\Supplier\RechargeResult;
 use App\Supplier\SupplierDriverInterface;
+use App\Supplier\SupportsCancel;
 use App\Supplier\UnclearResultException;
 use App\Supplier\UpstreamProduct;
 use Hyperf\Di\Annotation\Inject;
@@ -36,8 +38,9 @@ use Throwable;
  * - 下单返回 status 非 200 表示没建单（已和上游确认），直接失败；网络异常、HTTP 出错、返回无法解析（没有拿到返回值）
  *   按接口异常处理，订单立即转异常人工处理（2026-10-15 定）；
  * - 文档没说查不到订单时返回什么，所以查单只认明确状态，其余一律处理中，到时转异常人工处理。
+ * - 撤单 /api/Order/close 按提交单号取消，status=200 算受理，结果仍以查单为准；
  */
-class ShangtengDriver implements SupplierDriverInterface, ProvidesUpstreamProducts
+class ShangtengDriver implements SupplierDriverInterface, ProvidesUpstreamProducts, SupportsCancel
 {
     /** 上游 isp：1 移动、2 联通、3 电信，4 虚拟不对应我们的运营商 */
     private const OPERATORS = [1 => Operator::Cmcc, 2 => Operator::Cucc, 3 => Operator::Ctcc];
@@ -119,6 +122,22 @@ class ShangtengDriver implements SupplierDriverInterface, ProvidesUpstreamProduc
     public function query(RechargeRequest $request): RechargeResult
     {
         return $this->queryOrder($request->config, $request->attemptNo, $request->supplierOrderNo);
+    }
+
+    /**
+     * 撤单：/api/Order/close 按提交单号取消，status=200 算受理（撤没撤成仍以查单为准）。
+     */
+    public function cancel(RechargeRequest $request): CancelResult
+    {
+        [$sent, $response] = $this->call($request->config, '/api/Order/close', ['external_orderno' => $request->attemptNo]);
+        $body = $this->decode($response['body']);
+        if ($body === null) {
+            return CancelResult::unclear('撤单没拿到上游明确答复：' . $this->describe($body, $response), $sent, $response['body']);
+        }
+
+        return $body['status'] === self::STATUS_OK
+            ? CancelResult::accepted($this->describe($body, $response), $sent, $response['body'])
+            : CancelResult::rejected($this->describe($body, $response), $sent, $response['body']);
     }
 
     public function parseCallback(ServerRequestInterface $request, array $config): CallbackResult

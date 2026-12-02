@@ -22,6 +22,7 @@ use App\Security\Encrypter;
 use App\Security\OpenApiSigner;
 use App\Service\Order\OrderDispatcher;
 use App\Service\Order\OrderProcessService;
+use App\Supplier\CancelStatus;
 use App\Supplier\Driver\JiedianDriver;
 use App\Supplier\Driver\KasushouDriver;
 use App\Supplier\RechargeRequest;
@@ -255,6 +256,25 @@ class KasushouDriverTest extends HttpTestCase
         // 只有这一家：失败退款
         $this->process()->submit($order->id);
         $this->assertSame(Order::STATUS_FAILED, Order::find($order->id)->status);
+    }
+
+    public function testCancelClosesByUpstreamOrderNo()
+    {
+        $this->assertSame(CancelStatus::Rejected, $this->driver()->cancel($this->request())->status, '没有上游订单号不能撤');
+        $this->assertSame([], $this->http->requests);
+
+        $request = new RechargeRequest('A0001', '13800138000', 100, 'cmcc', '广东', '2909', self::CONFIG, 'D100759274105949519872');
+        $this->respond(['code' => 200, 'msg' => '撤单成功']);
+        $this->assertSame(CancelStatus::Accepted, $this->driver()->cancel($request)->status);
+        $sent = $this->http->requests[0];
+        $this->assertSame('https://kss.test/api/v1/order/close', $sent['url']);
+        $this->assertSame(['ordersn' => 'D100759274105949519872'], json_decode($sent['payload']['body'], true));
+        $this->assertSame(KasushouDriver::sign($sent['payload']['headers']['Timestamp'], $sent['payload']['body'], 'kss_apikey'), $sent['payload']['headers']['Sign']);
+
+        $this->respond(['code' => 400, 'msg' => '订单不可撤']);
+        $this->assertSame(CancelStatus::Rejected, $this->driver()->cancel($request)->status);
+        $this->respond(['code' => 500, 'msg' => '未知']);
+        $this->assertSame(CancelStatus::Unclear, $this->driver()->cancel($request)->status);
     }
 
     /**

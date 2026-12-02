@@ -175,10 +175,10 @@ npm run build        # 产物在 merchant-web/dist，部署在 /merchant/ 路径
 | GET/POST/PUT/DELETE | `/admin/announcements`、`/merchant-options`、`/{id}`、`/{id}/status`（发布 / 下线）、`/{id}/reads`（已读情况）；`DELETE /{id}` 是软删除 | `announcement.manage` |
 | POST | `/admin/merchants/{id}/balance` | `merchant.balance` |
 | PUT | `/admin/merchants/{id}/credit-limit`（授信额度） | `merchant.credit` |
-| GET | `/admin/orders`、`/filter-options`、`/export`、`/{id}`；`/admin/dashboard`（首页汇总，含销售额和利润）、`/admin/dashboard/order-todos`（异常订单数、等待处理订单数）、`/admin/dashboard/stats`（经营统计，按日期范围汇总省份统计、省份商品统计）；`/admin/product-stats/provinces`、`/province-products`（省份统计、省份商品统计，含成功金额和利润） | `order.view` |
-| GET/POST | `/admin/orders/{id}/query`、`/{id}/success`、`/{id}/fail`、`/{id}/notify`（手动回调，选成功 / 失败，订单按选的结果改；成功改失败还要 `order.reverse`）、`/batch-notify`（批量手动回调）、`/{id}/resupply-options`、`/{id}/resupply`（手动补单，等待处理订单的重新提交也走这个）、`/resubmit-options`（重新提交可选的全部启用中的供应商商品）、`/batch-resupply`（批量重新提交等待处理订单，同一个供应商商品、同一面值） | `order.manage` |
+| GET | `/admin/orders`（`cancel=1` 只看申请过撤单的，撤单订单页）、`/filter-options`、`/export`、`/{id}`；`/admin/dashboard`（首页汇总，含销售额和利润）、`/admin/dashboard/order-todos`（异常订单数、等待处理订单数）、`/admin/dashboard/stats`（经营统计，按日期范围汇总省份统计、省份商品统计）；`/admin/product-stats/provinces`、`/province-products`（省份统计、省份商品统计，含成功金额和利润） | `order.view` |
+| GET/POST | `/admin/orders/{id}/query`、`/{id}/success`、`/{id}/fail`、`/{id}/notify`（手动回调，选成功 / 失败，订单按选的结果改；成功改失败还要 `order.reverse`）、`/batch-notify`（批量手动回调）、`/{id}/resupply-options`、`/{id}/resupply`（手动补单，等待处理订单的重新提交也走这个）、`/resubmit-options`（重新提交可选的全部启用中的供应商商品）、`/batch-resupply`（批量重新提交等待处理订单，同一个供应商商品、同一面值）、`/{id}/cancel`（撤单，不受商品分类撤单开关限制） | `order.manage` |
 | POST | `/admin/orders/{id}/reverse` | `order.reverse` |
-| GET/POST | `/open/v1/recharge`、`/order`、`/balance`、`/products` | 商户签名，见 [docs/api.md](docs/api.md) |
+| GET/POST | `/open/v1/recharge`、`/order`、`/cancel`（撤单）、`/balance`、`/products` | 商户签名，见 [docs/api.md](docs/api.md) |
 | GET/POST | `/notify/supplier/{供应商编码}` | 供应商回调，由驱动验签 |
 | GET | `/admin/merchants/{id}/users` | `merchant.view` |
 | POST/DELETE | `/admin/merchants/{id}/users`、`/{id}/users/{userId}/status`、`/{id}/users/{userId}/password`、`/{id}/users/{userId}/unbind-mobile`；`DELETE /admin/merchants/{id}/users/{userId}`（软删除） | `merchant.manage` |
@@ -189,6 +189,7 @@ npm run build        # 产物在 merchant-web/dist，部署在 /merchant/ 路径
 | — | 平台启用短信后，没绑定手机的商户账号只能调 `/merchant/auth/me`、`/password`、`/mobile/code`、`/mobile`，其他商户后台接口 403，必须先绑定手机 | — |
 | GET/POST | `/merchant/exports`（导出订单记录 / 资金流水，异步生成 CSV，保留 7 天）、`/merchant/exports/{id}/download` | 商户登录，只能看、下载自己的 |
 | POST | `/merchant/batch-orders/preview`（预览）、`/merchant/batch-orders`（提交） | 商户登录，商户停用时不能下单 |
+| POST | `/merchant/orders/{id}/cancel`（撤单，商品分类开了撤单才能撤） | 商户登录，只能撤自己的 |
 | GET/POST/PUT/DELETE | `/merchant/payer-accounts`、`/{id}`；`/merchant/receiving-accounts`；`/merchant/funding-vouchers`（上传凭证）；`/merchant/funding-requests`、`/{id}`；`/merchant/online-payments/options`、`/merchant/online-payments`（提交支付宝订单号和金额）、`/{id}`、`/{id}/check`（重新查询）、`/{id}/cancel`（支付宝转账加款） | 商户登录，只能看、改自己的 |
 
 ## 部署要点

@@ -38,6 +38,8 @@ use Carbon\Carbon;
  * @property null|int $supplier_product_id
  * @property string $status
  * @property null|string $fail_reason
+ * @property null|string $cancel_status 撤单状态（见 CANCEL_*），没申请过撤单为空；订单状态本身不因撤单改变
+ * @property null|Carbon $cancel_requested_at 最近一次申请撤单的时间
  * @property null|string $notify_url
  * @property string $notify_status
  * @property null|Carbon $notified_at
@@ -84,6 +86,18 @@ class Order extends Model
 
     public const SOURCES = [self::SOURCE_API, self::SOURCE_BATCH];
 
+    /** 撤单中：已向上游申请撤单，等上游结果；上游失败就直接失败退款（不换下一家、不压单），成功就照常成功 */
+    public const CANCEL_CANCELLING = 'cancelling';
+
+    /** 已撤单：撤单后订单失败退款 */
+    public const CANCEL_CANCELLED = 'cancelled';
+
+    /** 撤单失败：上游拒绝撤单，或者撤单期间上游充值成功了 */
+    public const CANCEL_REJECTED = 'rejected';
+
+    /** 失败原因的前缀：撤单后失败的订单（商户看到「订单已撤单」，见 merchantFailReason()） */
+    public const CANCEL_FAIL_PREFIX = '撤单：';
+
     public const NOTIFY_NONE = 'none';
 
     public const NOTIFY_PENDING = 'pending';
@@ -117,6 +131,8 @@ class Order extends Model
         'supplier_product_id',
         'status',
         'fail_reason',
+        'cancel_status',
+        'cancel_requested_at',
         'notify_url',
         'notify_status',
         'notified_at',
@@ -136,6 +152,7 @@ class Order extends Model
         'notified_at',
         'finished_at',
         'manual_notified_at',
+        'cancel_requested_at',
     ];
 
     /**
@@ -190,8 +207,17 @@ class Order extends Model
         return match (true) {
             str_starts_with($reason, '没有可用的供应商通道') => '暂无可用充值通道',
             str_starts_with($reason, '冲正：') => '订单已冲正',
+            str_starts_with($reason, self::CANCEL_FAIL_PREFIX) => '订单已撤单',
             default => '充值失败',
         };
+    }
+
+    /**
+     * 撤单中：已申请撤单、还没出结果。这时上游明确失败就直接失败退款，不换下一家、不压单。
+     */
+    public function isCancelling(): bool
+    {
+        return $this->cancel_status === self::CANCEL_CANCELLING && ! $this->isFinal();
     }
 
     /**

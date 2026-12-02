@@ -81,6 +81,28 @@ export const orderStatusLabels: LabelMap = {
 }
 
 /** 供应商提交状态 */
+/** 订单的撤单状态（订单状态本身不因撤单改变） */
+export const cancelStatusLabels: LabelMap = {
+  cancelling: { label: '撤单中', type: 'warning' },
+  cancelled: { label: '已撤单', type: 'info' },
+  rejected: { label: '撤单失败', type: 'danger' },
+}
+
+/** 一次撤单请求的结果 */
+export const cancelRecordStatusLabels: LabelMap = {
+  accepted: { label: '上游已受理', type: 'success' },
+  rejected: { label: '被拒绝', type: 'danger' },
+  unclear: { label: '没拿到明确答复', type: 'warning' },
+  local: { label: '未提交，直接退款', type: 'info' },
+}
+
+/** 谁撤的单 */
+export const cancelSourceLabels: LabelMap = {
+  api: { label: '开放接口', type: 'info' },
+  merchant: { label: '商户后台', type: 'primary' },
+  admin: { label: '管理后台', type: 'warning' },
+}
+
 export const attemptStatusLabels: LabelMap = {
   processing: { label: '处理中', type: 'primary' },
   success: { label: '成功', type: 'success' },

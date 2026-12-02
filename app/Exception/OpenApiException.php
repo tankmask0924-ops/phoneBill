@@ -56,6 +56,12 @@ class OpenApiException extends RuntimeException
     /** 下单太频繁，超出商户的限流 */
     public const RATE_LIMITED = 'RATE_LIMITED';
 
+    /** 这笔订单现在不能撤：商品没开撤单、已出结果、正在人工处理、正在提交 */
+    public const CANCEL_NOT_ALLOWED = 'CANCEL_NOT_ALLOWED';
+
+    /** 撤单被拒绝：充值通道不支持撤单，或者上游拒绝 */
+    public const CANCEL_REJECTED = 'CANCEL_REJECTED';
+
     public function __construct(public readonly string $errorCode, string $message)
     {
         parent::__construct($message);
