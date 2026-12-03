@@ -204,18 +204,20 @@ class CacheAndScaleTest extends HttpTestCase
         $this->assertFalse($service->isBlocked($mobile), '移出后立即生效');
     }
 
-    public function testListsDefaultToRecentSevenDays()
+    public function testAdminOrderListDefaultsToToday()
     {
         $token = $this->loginAs($this->createAdminWithPermissions(['order.view', 'merchant.view']));
         $sp = $this->createSupplierProduct($this->createSupplier(), ['cmcc'], 100, '98.00');
         $product = $this->createProduct([$sp->id => 1]);
         $merchant = $this->createMerchant('500.00');
         $recent = $this->order($merchant->id, $product->id, Order::STATUS_SUCCESS, 0);
-        $old = $this->order($merchant->id, $product->id, Order::STATUS_SUCCESS, 10);
+        $old = $this->order($merchant->id, $product->id, Order::STATUS_SUCCESS, 1);
         $oldAbnormal = $this->order($merchant->id, $product->id, Order::STATUS_ABNORMAL, 10);
 
         $ids = fn (string $query) => array_column($this->body($this->jsonRequest('GET', "/admin/orders?merchant_id={$merchant->id}{$query}", $token))['data'], 'id');
-        $this->assertSame([$recent->id], $ids(''), '默认只看最近 7 天');
+        $this->assertSame([$recent->id], $ids(''), '默认只看当天');
+        $count = fn (string $query) => $this->body($this->jsonRequest('GET', "/admin/orders/summary?merchant_id={$merchant->id}{$query}", $token))['order_count'];
+        $this->assertSame([1, 1], [$count(''), $count('&keyword=' . $old->order_no)], '汇总和列表的范围一致');
         $this->assertContains($old->id, $ids('&created_from=' . date('Y-m-d', strtotime('-30 days'))), '指定日期能看到更早的');
         $this->assertSame([$old->id], $ids('&keyword=' . $old->order_no), '按单号精确查不限时间');
         $this->assertSame([$oldAbnormal->id], $ids('&status=abnormal'), '异常订单不限时间');

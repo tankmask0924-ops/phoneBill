@@ -174,8 +174,9 @@ export interface BatchNotifyResult {
 }
 
 export const orderApi = {
-  /** summary 是当前筛选条件下全部订单（不只这一页）的汇总 */
-  list: (params: Query) => http.get<Paged<Order> & { summary: OrderSummary }>('/admin/orders', params),
+  list: (params: Query) => http.get<Paged<Order>>('/admin/orders', params),
+  /** 当前筛选条件下全部订单（不只这一页）的汇总，参数和列表一样；数据量大时比列表慢，单独加载 */
+  summary: (params: Query) => http.get<OrderSummary>('/admin/orders/summary', params),
   filterOptions: () => http.get<OrderFilterOptions>('/admin/orders/filter-options'),
   detail: (id: number) => http.get<OrderDetail>(`/admin/orders/${id}`),
   /** 人工查单，query_results 是这次每个提交查到的结果；applied 为 false 的是已有结果的提交，只记录 */

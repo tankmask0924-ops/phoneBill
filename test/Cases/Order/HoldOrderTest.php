@@ -227,7 +227,7 @@ class HoldOrderTest extends HttpTestCase
         $this->assertGreaterThanOrEqual(3, $todos['held_orders']);
         $list = $this->body($this->jsonRequest('GET', "/admin/orders?status=held&merchant_id={$merchant->id}", $token));
         $this->assertSame(3, $list['total']);
-        $this->assertSame(3, $list['summary']['held_count']);
+        $this->assertSame(3, $this->body($this->jsonRequest('GET', "/admin/orders/summary?status=held&merchant_id={$merchant->id}", $token))['held_count']);
         $empty = $this->jsonRequest('GET', "/admin/orders?status=held&merchant_id={$this->createMerchant()->id}", $token);
         $this->assertSame(200, $empty->getStatusCode());
         $this->assertSame([], $this->body($empty)['data']);

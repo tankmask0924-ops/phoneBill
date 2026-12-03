@@ -97,7 +97,7 @@ onMounted(async () => {
       </el-form-item>
       <el-form-item>
         <el-button type="primary" native-type="submit">查询</el-button>
-        <el-button @click="list.reset">重置</el-button>
+        <el-button @click="list.reset()">重置</el-button>
         <span class="tip">看待处理的、按单号或手机号查的不限日期</span>
       </el-form-item>
     </el-form>

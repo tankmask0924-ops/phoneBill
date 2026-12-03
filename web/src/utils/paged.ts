@@ -19,8 +19,8 @@ export interface PagedList<T, F> {
   load: () => Promise<void>
   /** 筛选条件变了：回到第一页再加载 */
   search: () => Promise<void>
-  /** 筛选条件恢复成打开页面时的样子，再回到第一页加载 */
-  reset: () => Promise<void>
+  /** 筛选条件恢复成打开页面时的样子（overrides 里的用新值），再回到第一页加载 */
+  reset: (overrides?: Partial<F>) => Promise<void>
 }
 
 /**
@@ -61,8 +61,8 @@ export function usePagedList<T, F extends object>(
     await load()
   }
 
-  async function reset() {
-    Object.assign(filters, initialFilters)
+  async function reset(overrides?: Partial<F>) {
+    Object.assign(filters, initialFilters, overrides)
     await search()
   }
 

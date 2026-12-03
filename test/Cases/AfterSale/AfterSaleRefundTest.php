@@ -98,7 +98,8 @@ class AfterSaleRefundTest extends HttpTestCase
         $this->assertSame(3, AdminOperationLog::where('action', 'refund_after_sale')->where('target_id', $this->id)->count());
         $viewer = $this->adminToken(['order.view', 'merchant.view']);
         $list = $this->ok('GET', "/admin/orders?keyword={$order->order_no}", $viewer);
-        $this->assertSame(['99.50', '-98.00', '99.50'], [$list['data'][0]['after_sale_refund'], $list['summary']['profit'], $list['summary']['after_sale_refund']]);
+        $summary = $this->ok('GET', "/admin/orders/summary?keyword={$order->order_no}", $viewer);
+        $this->assertSame(['99.50', '-98.00', '99.50'], [$list['data'][0]['after_sale_refund'], $summary['profit'], $summary['after_sale_refund']]);
         $this->assertSame(3, $this->ok('GET', "/admin/balance-logs?type=aftersale_refund&order_id={$order->id}", $viewer)['total']);
     }
 

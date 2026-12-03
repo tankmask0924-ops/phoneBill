@@ -50,6 +50,15 @@ class OrderController extends AbstractController
     #[Middleware(AdminAuthMiddleware::class)]
     #[Middleware(AdminPermissionMiddleware::class)]
     #[RequiresPermission('order.view')]
+    #[GetMapping(path: 'summary')]
+    public function summary(): array
+    {
+        return $this->orderAdminService->summary($this->request->all());
+    }
+
+    #[Middleware(AdminAuthMiddleware::class)]
+    #[Middleware(AdminPermissionMiddleware::class)]
+    #[RequiresPermission('order.view')]
     #[GetMapping(path: 'filter-options')]
     public function filterOptions(): array
     {

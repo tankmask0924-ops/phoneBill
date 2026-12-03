@@ -158,6 +158,8 @@ class OrderAdminService extends AbstractService
     }
 
     /**
+     * 汇总单独一个接口（summary()）：要逐行读金额，数据量大时比查一页慢得多，不能拖住列表。
+     *
      * @param array<string, mixed> $query 见 filtered()
      * @return array{data: list<array<string, mixed>>, total: int, page: int, per_page: int}
      */
@@ -167,10 +169,53 @@ class OrderAdminService extends AbstractService
         $perPage = min(self::MAX_PER_PAGE, max(1, (int) ($query['per_page'] ?? 20)));
         $builder = $this->filtered($query);
 
-        $summary = $this->summary($builder);
+        $total = (clone $builder)->count();
         $orders = $builder->orderByDesc('id')->forPage($page, $perPage)->get()->all();
 
-        return ['data' => $this->formatMany($orders), 'total' => $summary['order_count'], 'page' => $page, 'per_page' => $perPage, 'summary' => $summary];
+        return ['data' => $this->formatMany($orders), 'total' => $total, 'page' => $page, 'per_page' => $perPage];
+    }
+
+    /**
+     * 当前筛选条件下全部订单（不只是这一页）的汇总：成功率 = 成功 /（成功 + 失败），成本、利润、扣款合计和平均耗时只算成功的订单。
+     *
+     * @param array<string, mixed> $query 见 filtered()，和列表用同样的筛选条件
+     * @return array{order_count: int, success_count: int, failed_count: int, processing_count: int, abnormal_count: int, timeout_count: int, held_count: int, success_rate: null|string, amount: string, cost: string, profit: string, after_sale_refund: string, avg_duration: null|int}
+     */
+    public function summary(array $query): array
+    {
+        $row = $this->filtered($query)->selectRaw(
+            "count(*) as order_count,
+            coalesce(sum(status = 'success'), 0) as success_count,
+            coalesce(sum(status = 'failed'), 0) as failed_count,
+            coalesce(sum(status = 'abnormal'), 0) as abnormal_count,
+            coalesce(sum(status = 'timeout'), 0) as timeout_count,
+            coalesce(sum(status = 'held'), 0) as held_count,
+            coalesce(sum(case when status = 'success' then sale_price end), 0) as amount,
+            coalesce(sum(case when status = 'success' then cost_price end), 0) as cost,
+            coalesce(sum(case when status = 'success' then profit end), 0) as profit,
+            coalesce(sum(case when status = 'success' then after_sale_refund end), 0) as after_sale_refund,
+            avg(case when status = 'success' and finished_at is not null then timestampdiff(second, created_at, finished_at) end) as avg_duration"
+        )->toBase()->first();
+        $orders = (int) $row->order_count;
+        $success = (int) $row->success_count;
+        $failed = (int) $row->failed_count;
+
+        return [
+            'order_count' => $orders,
+            'success_count' => $success,
+            'failed_count' => $failed,
+            // 充值中、等待中、异常、超时、等待处理
+            'processing_count' => $orders - $success - $failed,
+            'abnormal_count' => (int) $row->abnormal_count,
+            'timeout_count' => (int) $row->timeout_count,
+            'held_count' => (int) $row->held_count,
+            'success_rate' => ProductStatsService::rate($success, $failed),
+            'amount' => bcadd((string) $row->amount, '0', 2),
+            'cost' => bcadd((string) $row->cost, '0', 2),
+            'profit' => bcadd((string) $row->profit, '0', 2),
+            'after_sale_refund' => bcadd((string) $row->after_sale_refund, '0', 2),
+            'avg_duration' => $row->avg_duration === null ? null : (int) round((float) $row->avg_duration),
+        ];
     }
 
     /**
@@ -568,48 +613,6 @@ class OrderAdminService extends AbstractService
         return ['total' => count($ids), 'succeeded' => count($ids) - count($failures), 'failures' => $failures];
     }
 
-    /**
-     * 当前筛选条件下全部订单（不只是这一页）的汇总：成功率 = 成功 /（成功 + 失败），成本、利润、扣款合计和平均耗时只算成功的订单。
-     *
-     * @return array{order_count: int, success_count: int, failed_count: int, processing_count: int, abnormal_count: int, timeout_count: int, held_count: int, success_rate: null|string, amount: string, cost: string, profit: string, after_sale_refund: string, avg_duration: null|int}
-     */
-    private function summary(Builder $builder): array
-    {
-        $row = (clone $builder)->selectRaw(
-            "count(*) as order_count,
-            coalesce(sum(status = 'success'), 0) as success_count,
-            coalesce(sum(status = 'failed'), 0) as failed_count,
-            coalesce(sum(status = 'abnormal'), 0) as abnormal_count,
-            coalesce(sum(status = 'timeout'), 0) as timeout_count,
-            coalesce(sum(status = 'held'), 0) as held_count,
-            coalesce(sum(case when status = 'success' then sale_price end), 0) as amount,
-            coalesce(sum(case when status = 'success' then cost_price end), 0) as cost,
-            coalesce(sum(case when status = 'success' then profit end), 0) as profit,
-            coalesce(sum(case when status = 'success' then after_sale_refund end), 0) as after_sale_refund,
-            avg(case when status = 'success' and finished_at is not null then timestampdiff(second, created_at, finished_at) end) as avg_duration"
-        )->toBase()->first();
-        $orders = (int) $row->order_count;
-        $success = (int) $row->success_count;
-        $failed = (int) $row->failed_count;
-
-        return [
-            'order_count' => $orders,
-            'success_count' => $success,
-            'failed_count' => $failed,
-            // 充值中、等待中、异常、超时、等待处理
-            'processing_count' => $orders - $success - $failed,
-            'abnormal_count' => (int) $row->abnormal_count,
-            'timeout_count' => (int) $row->timeout_count,
-            'held_count' => (int) $row->held_count,
-            'success_rate' => ProductStatsService::rate($success, $failed),
-            'amount' => bcadd((string) $row->amount, '0', 2),
-            'cost' => bcadd((string) $row->cost, '0', 2),
-            'profit' => bcadd((string) $row->profit, '0', 2),
-            'after_sale_refund' => bcadd((string) $row->after_sale_refund, '0', 2),
-            'avg_duration' => $row->avg_duration === null ? null : (int) round((float) $row->avg_duration),
-        ];
-    }
-
     private function notifyResult(mixed $result): string
     {
         if (! in_array($result, [Order::STATUS_SUCCESS, Order::STATUS_FAILED], true)) {
@@ -710,7 +713,7 @@ class OrderAdminService extends AbstractService
     }
 
     /**
-     * 没传日期、也不是按单号 / 手机号 / 未完成状态查时，默认最近 7 天（见 FiltersByDateRange）。
+     * 没传日期、也不是按单号 / 手机号 / 未完成状态查时，默认只查当天（见 FiltersByDateRange）。
      *
      * @param array<string, mixed> $query merchant_id / supplier_id / product_id / face_value / status / operator / province / keyword（平台 / 商户订单号或提交单号）/ batch_no（批次号，精确匹配）/ source（api / batch）/ cancel（1 只看申请过撤单的）/ cancel_status（cancelling / cancelled / rejected，配合 cancel）
      *                                    / mobile（可多个，见 FiltersByMobiles）/ created_from / created_to
@@ -757,7 +760,7 @@ class OrderAdminService extends AbstractService
         $byMobile = $this->applyMobileFilter($builder, $query['mobile'] ?? null);
         // 未完成的订单（尤其是异常、等待处理订单）不管多久都要能看到，数量也少，不加默认时间范围
         $unfinished = in_array($query['status'] ?? null, Order::UNFINISHED, true);
-        $this->applyDateRange($builder, $query, $keyword !== '' || $batchNo !== '' || $byMobile || $unfinished || $cancelled);
+        $this->applyDateRange($builder, $query, $keyword !== '' || $batchNo !== '' || $byMobile || $unfinished || $cancelled, 1);
 
         return $builder;
     }

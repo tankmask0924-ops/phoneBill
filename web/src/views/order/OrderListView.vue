@@ -63,10 +63,25 @@ type Filters = {
   dates: [string, string] | null
 }
 
+/** 默认只看当天；异常、等待处理、撤单订单页不限时间：不管多久都要处理 */
+function defaultDates(): [string, string] | null {
+  return unlimitedDates.value ? null : recentDays(1)
+}
+
+/** 没改过的默认日期：按单号、批次号、手机号或未完成状态查时不带，交给后端按不限日期查（见 OrderAdminService::filtered()） */
+const initialDates = ref(defaultDates())
+const UNFINISHED = ['pending', 'processing', 'abnormal', 'timeout', 'held']
+
+function ignoresDefaultDates(params: Record<string, unknown>, dates: [string, string]): boolean {
+  const untouched = initialDates.value !== null && dates[0] === initialDates.value[0] && dates[1] === initialDates.value[1]
+  const filled = (key: string) => String(params[key] ?? '').trim() !== ''
+  return untouched && (filled('keyword') || filled('batch_no') || filled('mobile') || UNFINISHED.includes(String(params.status ?? '')))
+}
+
 /** 日期范围拆成 created_from / created_to；异常、等待处理页固定状态 */
 function toParams(params: Record<string, unknown>): Record<string, unknown> {
-  const { dates, ...rest } = params as Record<string, unknown> & { dates?: [string, string] }
-  const result: Record<string, unknown> = dates ? { ...rest, created_from: dates[0], created_to: dates[1] } : rest
+  const { dates, ...rest } = params as Record<string, unknown> & { dates?: [string, string] | null }
+  const result: Record<string, unknown> = dates && !ignoresDefaultDates(rest, dates) ? { ...rest, created_from: dates[0], created_to: dates[1] } : rest
   if (fixedStatus.value) {
     result.status = fixedStatus.value
   }
@@ -78,16 +93,50 @@ function toParams(params: Record<string, unknown>): Record<string, unknown> {
   return result
 }
 
-/** 当前筛选条件下全部订单的汇总，跟列表一起返回 */
+/** 当前筛选条件下全部订单的汇总：比列表慢，单独加载，不挡列表 */
 const summary = ref<OrderSummary | null>(null)
+const summaryLoading = ref(false)
+/** 上次汇总用的筛选条件，只翻页时条件没变，不重新算 */
+let summaryKey = ''
+let summarySeq = 0
+
+async function loadSummary(params: Record<string, unknown>, force: boolean) {
+  const { page: _page, per_page: _perPage, ...conditions } = params
+  const key = JSON.stringify(conditions)
+  if (fixedStatus.value || (!force && key === summaryKey)) {
+    return
+  }
+  summaryKey = key
+  const seq = ++summarySeq
+  summaryLoading.value = true
+  try {
+    const result = await orderApi.summary(conditions)
+    if (seq === summarySeq) {
+      summary.value = result
+    }
+  } catch {
+    // 请求层已经提示过；旧的数字对不上新条件，清掉
+    if (seq === summarySeq) {
+      summary.value = null
+      summaryKey = ''
+    }
+  } finally {
+    if (seq === summarySeq) {
+      summaryLoading.value = false
+    }
+  }
+}
+
+/** 点查询、重置、处理过订单后：条件没变也要重新算汇总 */
+let refreshSummary = true
 
 const list = usePagedList<Order, Filters>(
-  (params) =>
-    orderApi.list(toParams(params)).then((result) => {
-      summary.value = result.summary
-      return result
-    }),
-  // 异常、等待处理、撤单订单页不限时间：不管多久都要处理
+  (params) => {
+    const query = toParams(params)
+    loadSummary(query, refreshSummary)
+    refreshSummary = false
+    return orderApi.list(query)
+  },
   {
     keyword: '',
     batch_no: '',
@@ -100,11 +149,23 @@ const list = usePagedList<Order, Filters>(
     province: '',
     face_value: '',
     cancel_status: '',
-    dates: unlimitedDates.value ? null : recentDays(),
+    dates: initialDates.value,
   },
   20,
 )
 const { rows, total, page, perPage, loading, filters } = list
+
+async function search() {
+  refreshSummary = true
+  await list.search()
+}
+
+/** 页面开着过了零点，重置后的「当天」是新的一天 */
+async function reset() {
+  refreshSummary = true
+  initialDates.value = defaultDates()
+  await list.reset({ dates: initialDates.value } as Partial<Filters>)
+}
 
 const options = ref<OrderFilterOptions>({ merchants: [], suppliers: [], provinces: [], face_values: [] })
 const exporting = ref(false)
@@ -126,7 +187,7 @@ function filterBatch(batchNo: string) {
   filters.batch_no = batchNo
   filters.dates = null
   detailVisible.value = false
-  list.search()
+  search()
 }
 
 const detailVisible = ref(false)
@@ -149,6 +210,7 @@ const todoStore = useTodoStore()
 
 /** 处理过订单后刷新列表，异常订单角标也马上跟着变 */
 async function reload() {
+  refreshSummary = true
   await list.load()
   todoStore.refreshOrders(true).catch(() => {})
 }
@@ -689,7 +751,7 @@ onMounted(async () => {
       class="tip-bar"
       title="申请过撤单的订单（开放接口、商户后台、管理后台）。撤单中：已向上游申请撤单，上游失败直接失败退款并通知商户（不换下一家、不压单），上游已经充上的照常成功、记为撤单失败；充值通道不支持撤单、上游拒绝的也记为撤单失败，订单照常处理。详情里能看到每次撤单请求和上游的返回。"
     />
-    <el-form inline @submit.prevent="list.search">
+    <el-form inline @submit.prevent="search">
       <el-form-item>
         <el-input v-model="filters.keyword" placeholder="平台 / 商户订单号、提交单号" clearable style="width: 220px" />
       </el-form-item>
@@ -751,14 +813,14 @@ onMounted(async () => {
           v-model="filters.dates"
           type="daterange"
           value-format="YYYY-MM-DD"
-          :start-placeholder="unlimitedDates ? '下单开始' : '默认最近 7 天'"
+          :start-placeholder="unlimitedDates ? '下单开始' : '默认当天'"
           end-placeholder="下单结束"
           style="width: 240px"
         />
       </el-form-item>
       <el-form-item>
         <el-button type="primary" native-type="submit">查询</el-button>
-        <el-button @click="list.reset">重置</el-button>
+        <el-button @click="reset">重置</el-button>
         <el-button :icon="Download" :loading="exporting" @click="exportCsv">导出</el-button>
         <el-dropdown trigger="click" :disabled="selected.length === 0" class="copy-dropdown" @command="copySelected">
           <el-button :icon="DocumentCopy" :disabled="selected.length === 0">
@@ -779,11 +841,12 @@ onMounted(async () => {
       </el-form-item>
     </el-form>
 
-    <div v-if="!fixedStatus && summary" class="summary">
+    <div v-if="!fixedStatus" v-loading="summaryLoading" class="summary">
       <div class="summary-item">
         <div class="summary-label">订单数</div>
-        <div class="summary-value">{{ summary.order_count }}</div>
-        <div class="summary-sub">
+        <div class="summary-value">{{ summary?.order_count ?? '-' }}</div>
+        <div v-if="!summary" class="summary-sub">&nbsp;</div>
+        <div v-else class="summary-sub">
           成功 {{ summary.success_count }} · 失败 {{ summary.failed_count }} · 处理中 {{ summary.processing_count }}
           <span v-if="summary.abnormal_count" class="loss">（异常 {{ summary.abnormal_count }}）</span>
           <span v-if="summary.timeout_count" class="warn">（超时 {{ summary.timeout_count }}）</span>
@@ -792,24 +855,24 @@ onMounted(async () => {
       </div>
       <div class="summary-item">
         <div class="summary-label">成功率</div>
-        <div class="summary-value">{{ summary.success_rate === null ? '-' : `${summary.success_rate}%` }}</div>
+        <div class="summary-value">{{ summary?.success_rate ? `${summary.success_rate}%` : '-' }}</div>
         <div class="summary-sub">成功 /（成功 + 失败）</div>
       </div>
       <div class="summary-item">
         <div class="summary-label">成功金额（元）</div>
-        <div class="summary-value">{{ summary.amount }}</div>
-        <div class="summary-sub">成功 {{ summary.success_count }} 单的扣款合计</div>
+        <div class="summary-value">{{ summary?.amount ?? '-' }}</div>
+        <div class="summary-sub">成功{{ summary ? ` ${summary.success_count} 单` : '订单' }}的扣款合计</div>
       </div>
       <div class="summary-item">
         <div class="summary-label">利润（元）</div>
-        <div class="summary-value" :class="summary.profit.startsWith('-') ? 'loss' : 'gain'">{{ summary.profit }}</div>
+        <div class="summary-value" :class="{ loss: summary?.profit.startsWith('-'), gain: summary && !summary.profit.startsWith('-') }">{{ summary?.profit ?? '-' }}</div>
         <div class="summary-sub">
-          成功订单的扣款 − 成本<template v-if="Number(summary.after_sale_refund) > 0"> − 售后退款 {{ summary.after_sale_refund }}</template>
+          成功订单的扣款 − 成本<template v-if="summary && Number(summary.after_sale_refund) > 0"> − 售后退款 {{ summary.after_sale_refund }}</template>
         </div>
       </div>
       <div class="summary-item">
         <div class="summary-label">平均耗时</div>
-        <div class="summary-value">{{ formatDuration(summary.avg_duration) }}</div>
+        <div class="summary-value">{{ formatDuration(summary?.avg_duration) }}</div>
         <div class="summary-sub">成功订单：下单到成功</div>
       </div>
     </div>

@@ -133,10 +133,12 @@ class OrderControllerTest extends HttpTestCase
         $this->createOrder($merchant, $product, $sp, Order::STATUS_FAILED);
         $this->createOrder($merchant, $product, $sp, Order::STATUS_PROCESSING);
 
-        // 每页 1 条，汇总仍然是全部 4 单
+        // 列表每页 1 条、不带汇总；汇总单独查，是全部 4 单
         $list = $this->body($this->jsonRequest('GET', "/admin/orders?merchant_id={$merchant->id}&per_page=1", $token));
         $this->assertCount(1, $list['data']);
         $this->assertSame(4, $list['total']);
+        $this->assertArrayNotHasKey('summary', $list);
+        $summary = fn (string $query) => $this->body($this->jsonRequest('GET', '/admin/orders/summary?' . $query, $token));
         $this->assertSame([
             'order_count' => 4,
             'success_count' => 2,
@@ -151,12 +153,14 @@ class OrderControllerTest extends HttpTestCase
             'profit' => '2.80',
             'after_sale_refund' => '0.00',
             'avg_duration' => 15,
-        ], $list['summary']);
+        ], $summary("merchant_id={$merchant->id}&per_page=1&page=2"), '不受分页影响');
 
         // 跟着筛选条件走；筛不出订单时都是 0，成功率、耗时为空
-        $this->assertSame(1, $this->body($this->jsonRequest('GET', "/admin/orders?merchant_id={$merchant->id}&status=failed", $token))['summary']['failed_count']);
-        $empty = $this->body($this->jsonRequest('GET', '/admin/orders?merchant_id=999999999', $token))['summary'];
+        $this->assertSame(1, $summary("merchant_id={$merchant->id}&status=failed")['failed_count']);
+        $empty = $summary('merchant_id=999999999');
         $this->assertSame(['order_count' => 0, 'success_rate' => null, 'profit' => '0.00', 'avg_duration' => null], array_intersect_key($empty, array_flip(['order_count', 'success_rate', 'profit', 'avg_duration'])));
+        $noPermission = $this->loginAs($this->createAdminWithPermissions(['merchant.view']));
+        $this->assertSame(403, $this->jsonRequest('GET', '/admin/orders/summary', $noPermission)->getStatusCode());
     }
 
     public function testFaceValueFilter()
@@ -172,7 +176,7 @@ class OrderControllerTest extends HttpTestCase
         $this->assertSame([$fifty->id], $ids(['face_value' => 50]));
         $empty = $this->body($this->jsonRequest('GET', "/admin/orders?merchant_id={$merchant->id}&face_value=999", $token));
         $this->assertSame([], $empty['data']);
-        $this->assertSame(0, $empty['summary']['order_count']);
+        $this->assertSame(0, $empty['total']);
         $this->assertContains(100, $this->body($this->jsonRequest('GET', '/admin/orders/filter-options', $token))['face_values']);
     }
 
@@ -314,7 +318,7 @@ class OrderControllerTest extends HttpTestCase
         // 超时的不限日期；汇总单独数
         $list = $this->body($this->jsonRequest('GET', "/admin/orders?status=timeout&merchant_id={$merchant->id}", $token));
         $this->assertSame([$other->id, $timeout->id], array_column($list['data'], 'id'));
-        $this->assertSame(2, $list['summary']['timeout_count']);
+        $this->assertSame(2, $this->body($this->jsonRequest('GET', "/admin/orders/summary?status=timeout&merchant_id={$merchant->id}", $token))['timeout_count']);
         $this->assertFalse($list['data'][0]['abnormal'], '超时不算异常');
 
         $failed = $this->body($this->jsonRequest('POST', "/admin/orders/{$timeout->id}/fail", $token, ['remark' => '供应商确认未到账']));
@@ -545,7 +549,7 @@ class OrderControllerTest extends HttpTestCase
         $this->assertTrue($rows[$abnormal->id]['abnormal']);
         $this->assertStringContainsString('接口异常', $rows[$abnormal->id]['abnormal_reason']);
 
-        $summary = $this->body($this->jsonRequest('GET', "/admin/orders?merchant_id={$merchant->id}", $token))['summary'];
+        $summary = $this->body($this->jsonRequest('GET', "/admin/orders/summary?merchant_id={$merchant->id}", $token));
         $this->assertSame(1, $summary['abnormal_count']);
 
         // 商户后台：上游不明确的和异常的显示为异常；开放接口查单、回调仍是 processing
@@ -661,7 +665,7 @@ class OrderControllerTest extends HttpTestCase
         $this->assertSame([$api->id], array_column($list(['merchant_id' => $merchant->id, 'source' => 'api'])['data'], 'id'));
         $this->assertSame([$batched->id], array_column($list(['merchant_id' => $merchant->id, 'source' => 'batch'])['data'], 'id'));
         $empty = $list(['batch_no' => 'B_no_such_batch']);
-        $this->assertSame([[], 0], [$empty['data'], $empty['summary']['order_count']]);
+        $this->assertSame([[], 0], [$empty['data'], $empty['total']]);
         $this->assertSame([Order::SOURCE_BATCH, $batchNo], [($d = $this->body($this->jsonRequest('GET', "/admin/orders/{$batched->id}", $token)))['source'], $d['batch_no']]);
 
         // 导出带来源和批次号
