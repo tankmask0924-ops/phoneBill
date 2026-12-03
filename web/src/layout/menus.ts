@@ -45,6 +45,7 @@ export const menus: MenuItem[] = [
     icon: Service,
     children: [
       { path: '/after-sale/list', title: '售后单', icon: ChatLineSquare, permission: 'after_sale.view' },
+      { path: '/after-sale/refunds', title: '退款订单', icon: RefreshLeft, permission: 'after_sale.view' },
       { path: '/after-sale/categories', title: '售后分类', icon: Folder, permission: 'after_sale.view' },
     ],
   },

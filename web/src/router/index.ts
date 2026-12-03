@@ -131,6 +131,12 @@ const router = createRouter({
           meta: { title: '售后单' },
         },
         {
+          path: 'after-sale/refunds',
+          name: 'after-sale-refunds',
+          component: () => import('@/views/after-sale/RefundOrderListView.vue'),
+          meta: { title: '退款订单' },
+        },
+        {
           path: 'after-sale/categories',
           name: 'after-sale-categories',
           component: () => import('@/views/after-sale/AfterSaleCategoryListView.vue'),

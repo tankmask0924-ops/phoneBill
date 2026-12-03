@@ -33,14 +33,14 @@ const GROUPS: ReminderGroupConfig[] = [
   {
     name: 'afterSale',
     permission: 'after_sale.view',
-    items: [{ key: 'pending_after_sales', label: '待处理售后', action: '去处理', to: '/after-sale/list' }],
+    items: [{ key: 'pending_after_sales', label: '待处理售后', action: '去处理', to: { path: '/after-sale/list', query: { status: 'pending' } } }],
   },
 ]
 
 /**
  * 待办实时刷新：管理员在后台任意页面，每分钟、每次换页面、切回页面时查一次待办。
  * - 加款待办（funding.view）、待处理售后（after_sale.view）：数量比上次提醒时多了就在右下角弹出（要手动关），点哪一项跳到对应的页面；
- * - 异常订单（order.view）：只刷新菜单角标和首页卡片，不弹提醒。
+ * - 异常订单、等待处理（order.view）：只刷新菜单角标，不弹提醒。
  * 在后台布局里调用，退出登录离开布局时停止。
  */
 export function useTodoReminder() {

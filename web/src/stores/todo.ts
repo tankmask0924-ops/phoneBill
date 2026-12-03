@@ -13,8 +13,8 @@ export type ReminderGroup = keyof typeof NOTIFIED_KEYS
 export type ReminderCounts = Record<string, number>
 
 /**
- * 待办数量：待审批加款、待审核付款账号（funding.view）；待处理售后（after_sale.view）；异常订单、等待处理订单（order.view，只显示角标和首页卡片，不弹提醒）。
- * 首页卡片、菜单角标、右下角提醒共用，layout/todoReminder.ts 每分钟刷新一次。
+ * 待办数量：待审批加款、待审核付款账号（funding.view）；待处理售后（after_sale.view）；异常订单、等待处理订单（order.view，只显示角标，不弹提醒）。
+ * 菜单角标、右下角提醒共用，layout/todoReminder.ts 每分钟刷新一次。
  */
 export const useTodoStore = defineStore('phone-bill-admin-todo', () => {
   const todos = ref<AdminTodos | null>(null)

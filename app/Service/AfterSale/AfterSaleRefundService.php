@@ -70,7 +70,7 @@ class AfterSaleRefundService extends AbstractService
                 throw new HttpException(404, '订单或售后单不存在');
             }
             if ($s->isClosed()) {
-                throw new HttpException(422, '售后单已关闭，不能再退款');
+                throw new HttpException(422, '售后单已完成，不能再退款');
             }
             if ($order->status !== Order::STATUS_SUCCESS) {
                 throw new HttpException(422, '订单现在不是成功状态，不能售后退款');

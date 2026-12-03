@@ -89,8 +89,10 @@ class MerchantAfterSaleService extends AbstractService
     }
 
     /**
+     * 最新的在前，没选日期就不限时间。status_counts 是同样的筛选条件下（不含状态）每个状态的数量。
+     *
      * @param array<string, mixed> $query keyword（平台 / 商户订单号、售后单号）/ mobile / category_id / status / unread / created_from / created_to
-     * @return array{data: list<array<string, mixed>>, total: int, page: int, per_page: int}
+     * @return array{data: list<array<string, mixed>>, total: int, page: int, per_page: int, status_counts: array<string, int>}
      */
     public function list(Merchant $merchant, array $query): array
     {
@@ -102,28 +104,26 @@ class MerchantAfterSaleService extends AbstractService
             $builder->where(static fn ($q) => $q->where('order_no', $keyword)->orWhere('merchant_order_no', $keyword)
                 ->when(ctype_digit($keyword) && strlen($keyword) < 12, static fn ($q) => $q->orWhere('id', (int) $keyword)));
         }
-        $byMobile = $this->applyMobileFilter($builder, $query['mobile'] ?? null);
+        $this->applyMobileFilter($builder, $query['mobile'] ?? null);
         if (isset($query['category_id']) && is_numeric($query['category_id'])) {
             $builder->where('category_id', (int) $query['category_id']);
         }
-        $status = $query['status'] ?? null;
-        $open = in_array($status, [AfterSale::STATUS_PENDING, AfterSale::STATUS_REPLIED], true);
-        if (in_array($status, AfterSale::STATUSES, true)) {
-            $builder->where('status', $status);
-        }
-        $unread = in_array($query['unread'] ?? null, [1, '1', true, 'true'], true);
-        if ($unread) {
+        if (in_array($query['unread'] ?? null, [1, '1', true, 'true'], true)) {
             $builder->where('merchant_unread', true);
         }
-        // 没关闭的、有未读的不管多久都要能看到
-        $this->applyDateRange($builder, $query, $keyword !== '' || $byMobile || $open || $unread);
-        $total = (clone $builder)->count();
+        $this->applyDateRange($builder, $query, true);
+        $counts = $this->afterSaleDao->statusCounts($builder);
+        $status = in_array($query['status'] ?? null, AfterSale::STATUSES, true) ? $query['status'] : null;
+        if ($status !== null) {
+            $builder->where('status', $status);
+        }
 
         return [
             'data' => $builder->orderByDesc('id')->forPage($page, $perPage)->get()->map(fn (AfterSale $s) => $this->format($s))->values()->all(),
-            'total' => $total,
+            'total' => $counts[$status ?? 'all'],
             'page' => $page,
             'per_page' => $perPage,
+            'status_counts' => $counts,
         ];
     }
 
@@ -183,7 +183,7 @@ class MerchantAfterSaleService extends AbstractService
     {
         $s = $this->find($merchant, $id);
         $this->afterSaleService->merchantClose($s, $user);
-        $this->log('商户关闭售后', $merchant, $user, $s);
+        $this->log('商户完成售后', $merchant, $user, $s);
 
         return $this->detail($merchant, $s->id);
     }
@@ -256,6 +256,7 @@ class MerchantAfterSaleService extends AbstractService
             'last_message_at' => $s->last_message_at?->toDateTimeString(),
             'closed_by_type' => $s->closed_by_type,
             'closed_at' => $s->closed_at?->toDateTimeString(),
+            'duration' => $s->duration(),
             'created_at' => $s->created_at?->toDateTimeString(),
         ];
     }

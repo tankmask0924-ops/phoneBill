@@ -16,24 +16,57 @@ export interface AfterSale {
   face_value: number
   category_id: number
   category_name: string
-  /** pending 待处理 / replied 已回复 / closed 已关闭 */
+  /** pending 待处理 / replied 已回复 / closed 已完成 */
   status: string
   /** 最后一条商户消息；回复、关闭时带上，期间商户又发了消息会被拒绝 */
   last_merchant_message_id: number | null
   last_message_at: string | null
   /** 从什么时候开始等平台处理，不是待处理为 null */
   pending_since: string | null
-  /** merchant / admin，没关闭为 null */
+  /** 售后耗时（秒）：发起到完成，没完成的到现在 */
+  duration: number
+  /** merchant / admin，没完成为 null */
   closed_by_type: string | null
   closed_at: string | null
   created_at: string | null
 }
 
-/** 列表行：带订单当前的状态和金额，订单被归档后为 null */
-export interface AfterSaleRow extends AfterSale {
+/** 列表行里的订单当前信息，订单被归档后都是 null */
+export interface AfterSaleOrderInfo {
   order_status: string | null
+  order_created_at: string | null
   sale_price: string | null
   after_sale_refund: string | null
+  /** 最终成功的供应商、供应商商品 */
+  supplier_name: string | null
+  supplier_product_name: string | null
+}
+
+export type AfterSaleRow = AfterSale & AfterSaleOrderInfo
+
+/** 同样的筛选条件下（不含状态）每个状态的数量 */
+export type AfterSaleStatusCounts = Record<'all' | 'pending' | 'replied' | 'closed', number>
+
+/** 退款订单：一笔订单一行 */
+export interface AfterSaleRefundOrder extends AfterSaleOrderInfo {
+  order_id: number
+  /** 最近一次退款的售后单 */
+  after_sale_id: number
+  merchant_id: number
+  merchant_name: string | null
+  order_no: string
+  merchant_order_no: string
+  mobile: string
+  product_name: string
+  face_value: number
+  category_name: string
+  /** 次数、金额、最近退款时间只算所选日期内的；累计已退看 after_sale_refund */
+  refund_count: number
+  refund_amount: string
+  last_refund_at: string
+  /** 有订单查看或售后退款权限才返回 */
+  cost_price?: string | null
+  profit?: string | null
 }
 
 export interface AfterSaleMessage {
@@ -92,8 +125,14 @@ export interface AfterSaleCategoryForm {
 }
 
 export const afterSaleApi = {
-  list: (params: Query) => http.get<Paged<AfterSaleRow>>('/admin/after-sales', params),
-  filterOptions: () => http.get<{ merchants: { id: number; name: string }[] }>('/admin/after-sales/filter-options'),
+  list: (params: Query) => http.get<Paged<AfterSaleRow> & { status_counts: AfterSaleStatusCounts }>('/admin/after-sales', params),
+  /** 退过售后款的订单，日期按退款时间筛 */
+  refundOrders: (params: Query) =>
+    http.get<Paged<AfterSaleRefundOrder> & { summary: { order_count: number; refund_count: number; refund_amount: string } }>(
+      '/admin/after-sales/refund-orders',
+      params,
+    ),
+  filterOptions: () => http.get<{ merchants: { id: number; name: string }[]; suppliers: { id: number; name: string }[] }>('/admin/after-sales/filter-options'),
   detail: (id: number) => http.get<AfterSaleDetail>(`/admin/after-sales/${id}`),
   uploadImage: (file: File) => {
     const data = new FormData()

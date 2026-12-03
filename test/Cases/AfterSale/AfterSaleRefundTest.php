@@ -118,6 +118,47 @@ class AfterSaleRefundTest extends HttpTestCase
         $this->rejected(404, 'POST', '/admin/after-sales/999999999/refund', $this->admin, ['amount' => '1', 'refunded' => '0.00', 'remark' => 'x']);
     }
 
+    public function testRefundOrders()
+    {
+        $this->scenario();
+        $list = fn (array $query, ?string $as = null) => $this->ok('GET', '/admin/after-sales/refund-orders?' . http_build_query($query), $as ?? $this->admin);
+        $empty = $list(['merchant_id' => $this->merchant->id]);
+        $this->assertSame([[], 0, ['order_count' => 0, 'refund_count' => 0, 'refund_amount' => '0.00']], [$empty['data'], $empty['total'], $empty['summary']], '有售后、没退款的不在里面');
+
+        $sp = $this->createSupplierProduct($supplier = $this->createSupplier(), ['cmcc']);
+        Order::where('id', $this->order->id)->update(['supplier_id' => $supplier->id, 'supplier_product_id' => $sp->id]);
+        $this->refund('30', '0.00');
+        // 完成后再发起一张，再退一次：还是一笔订单一行
+        $last = $this->ok('GET', "/admin/after-sales/{$this->id}", $this->admin)['last_merchant_message_id'];
+        $this->ok('POST', "/admin/after-sales/{$this->id}/close", $this->admin, ['conclusion' => '好了', 'last_merchant_message_id' => $last]);
+        $first = $this->id;
+        $this->id = $this->openAfterSale($this->merchantToken($this->merchant), $this->order)['id'];
+        $this->refund('10.50', '30.00');
+        AfterSaleMessage::where('after_sale_id', $first)->where('type', 'refund')->update(['created_at' => '2020-01-05 10:00:00']);
+
+        $all = $list(['merchant_id' => $this->merchant->id]);
+        $this->assertSame([1, ['order_count' => 1, 'refund_count' => 2, 'refund_amount' => '40.50']], [$all['total'], $all['summary']]);
+        $row = $all['data'][0];
+        $this->assertSame(
+            [$this->order->order_no, $this->merchant->name, $this->id, 2, '40.50', '40.50', 'success', '99.50', $supplier->name, $sp->name, '-39.00'],
+            [$row['order_no'], $row['merchant_name'], $row['after_sale_id'], $row['refund_count'], $row['refund_amount'], $row['after_sale_refund'], $row['order_status'], $row['sale_price'], $row['supplier_name'], $row['supplier_product_name'], $row['profit']]
+        );
+        // 按退款时间筛：次数、金额只算日期内的，累计已退不变
+        $old = $list(['merchant_id' => $this->merchant->id, 'created_from' => '2020-01-05', 'created_to' => '2020-01-05'])['data'][0];
+        $this->assertSame([1, '30.00', '40.50', $first, '2020-01-05 10:00:00'], [$old['refund_count'], $old['refund_amount'], $old['after_sale_refund'], $old['after_sale_id'], $old['last_refund_at']]);
+        foreach ([['keyword' => $this->order->order_no], ['keyword' => (string) $first], ['mobile' => $this->order->mobile], ['merchant_id' => $this->merchant->id, 'supplier_id' => $supplier->id]] as $query) {
+            $this->assertSame([$this->order->id], array_column($list($query)['data'], 'order_id'), json_encode($query));
+        }
+        $this->assertSame([], $list(['merchant_id' => $this->merchant->id, 'supplier_id' => 999999999])['data']);
+        $this->assertSame([], $list(['keyword' => 'no_such'])['data']);
+
+        // 成本、利润看权限；订单被冲正、归档后照样列出来
+        $this->assertArrayNotHasKey('profit', $list(['merchant_id' => $this->merchant->id], $this->adminToken(['after_sale.view']))['data'][0]);
+        Order::where('id', $this->order->id)->update(['status' => Order::STATUS_FAILED]);
+        $this->assertSame('failed', $list(['merchant_id' => $this->merchant->id])['data'][0]['order_status']);
+        $this->rejected(403, 'GET', '/admin/after-sales/refund-orders', $this->adminToken(['order.view']));
+    }
+
     public function testReverseOnlyRefundsTheRest()
     {
         $this->scenario();

@@ -8,7 +8,7 @@ import StatusTag from '@/components/StatusTag.vue'
 import { usePermissionStore } from '@/stores/permission'
 import { afterSaleStatusLabels, labelOf, operatorLabels, orderStatusLabels } from '@/utils/labels'
 
-/** 售后单详情：对话、回复、内部备注、退款、关闭 */
+/** 售后单详情：对话、回复、内部备注、退款、完成 */
 const visible = defineModel<boolean>({ required: true })
 const props = defineProps<{ id: number | null }>()
 /** 处理过：列表和待办数要刷新 */
@@ -81,7 +81,7 @@ const content = ref('')
 /** 已上传的图片，response 里是后端返回的 key */
 const fileList = ref<UploadUserFile[]>([])
 const uploading = ref(0)
-/** 关闭后只能记内部备注 */
+/** 完成后只能记内部备注 */
 const formMode = computed(() => (closed.value ? 'note' : mode.value))
 
 function resetForm() {
@@ -144,18 +144,18 @@ async function close() {
   const s = detail.value!
   let conclusion: string
   try {
-    const result = await ElMessageBox.prompt('请填写处理结论，商户能看到。关闭后双方都不能再发消息，也不能再退款。', '关闭售后单', {
+    const result = await ElMessageBox.prompt('请填写处理结论，商户能看到。完成后双方都不能再发消息，也不能再退款。', '完成售后', {
       type: 'warning',
       inputType: 'textarea',
       inputPlaceholder: '如：已核实到账 / 已退款处理完毕',
       inputValidator: (v) => (!!v && v.trim() !== '' && v.length <= 1000) || '请填写处理结论，最多 1000 字',
-      confirmButtonText: '确认关闭',
+      confirmButtonText: '确认完成',
     })
     conclusion = result.value.trim()
   } catch {
     return
   }
-  await act(() => afterSaleApi.close(s.id, { conclusion, last_merchant_message_id: s.last_merchant_message_id }), '售后单已关闭')
+  await act(() => afterSaleApi.close(s.id, { conclusion, last_merchant_message_id: s.last_merchant_message_id }), '售后单已完成')
 }
 
 // ---- 退款 ----
@@ -242,14 +242,14 @@ function senderText(m: AfterSaleMessage): string {
           <el-button :loading="loading" @click="load">刷新</el-button>
           <el-button v-if="canViewOrder && detail.order" @click="viewOrder">查看订单</el-button>
           <el-button v-if="canRefund && refundable" type="danger" plain @click="openRefund">退款</el-button>
-          <el-button v-if="canManage && !closed" type="warning" plain @click="close">关闭售后单</el-button>
+          <el-button v-if="canManage && !closed" type="warning" plain @click="close">完成售后</el-button>
         </div>
 
         <el-descriptions :column="2" border size="small">
           <el-descriptions-item label="商户">{{ detail.merchant_name ?? '-' }}</el-descriptions-item>
           <el-descriptions-item label="状态">
             <StatusTag :map="afterSaleStatusLabels" :value="detail.status" />
-            <span v-if="closed" class="muted">{{ detail.closed_by_type === 'merchant' ? '商户' : '平台' }}关闭于 {{ detail.closed_at }}</span>
+            <span v-if="closed" class="muted">{{ detail.closed_by_type === 'merchant' ? '商户' : '平台' }}完成于 {{ detail.closed_at }}</span>
             <span v-else-if="detail.pending_since" class="muted">等待处理自 {{ detail.pending_since }}</span>
           </el-descriptions-item>
           <el-descriptions-item label="售后分类">{{ detail.category_name }}</el-descriptions-item>
@@ -278,7 +278,7 @@ function senderText(m: AfterSaleMessage): string {
             <div class="muted">{{ senderText(m) }} {{ m.created_at }}</div>
             <div class="bubble">
               <div v-if="m.type === 'refund'">退款 <b class="gain">{{ m.amount }}</b> 元</div>
-              <div v-else-if="m.type === 'close'"><b>{{ m.sender_type === 'merchant' ? '商户关闭了售后单（问题已解决）' : '关闭了售后单' }}</b></div>
+              <div v-else-if="m.type === 'close'"><b>{{ m.sender_type === 'merchant' ? '商户确认问题已解决，售后完成' : '售后完成' }}</b></div>
               <div v-if="m.content" class="content">{{ m.content }}</div>
               <div v-if="m.image_urls.length" class="pictures">
                 <el-image

@@ -366,17 +366,22 @@ export interface AfterSale {
   face_value: number
   category_id: number
   category_name: string
-  /** pending 等平台处理 / replied 平台已回复 / closed 已关闭 */
+  /** pending 等平台处理 / replied 平台已回复 / closed 已完成 */
   status: string
   /** 平台回复、退款、关闭后还没看 */
   unread: boolean
   last_message_id: number | null
   last_message_at: string | null
-  /** merchant / admin，没关闭为 null */
+  /** 售后耗时（秒）：发起到完成，没完成的到现在 */
+  duration: number
+  /** merchant / admin，没完成为 null */
   closed_by_type: string | null
   closed_at: string | null
   created_at: string | null
 }
+
+/** 同样的筛选条件下（不含状态）每个状态的数量 */
+export type AfterSaleStatusCounts = Record<'all' | 'pending' | 'replied' | 'closed', number>
 
 export interface AfterSaleMessage {
   id: number
@@ -406,7 +411,7 @@ export const afterSaleApi = {
     data.append('file', file)
     return http.post<{ key: string; url: string }>('/merchant/after-sale-images', data)
   },
-  list: (params: Query) => http.get<Paged<AfterSale>>('/merchant/after-sales', params),
+  list: (params: Query) => http.get<Paged<AfterSale> & { status_counts: AfterSaleStatusCounts }>('/merchant/after-sales', params),
   /** 未读数，后台轮询用，出错不弹提示 */
   unreadCount: () => http.get<{ count: number }>('/merchant/after-sales/unread-count', undefined, { silent: true }),
   detail: (id: number) => http.get<AfterSaleDetail>(`/merchant/after-sales/${id}`),

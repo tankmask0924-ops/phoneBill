@@ -20,12 +20,12 @@ import { useTodoStore } from '@/stores/todo'
 
 const permission = usePermissionStore()
 const canReview = computed(() => permission.can('funding.review'))
-/** 审核完马上刷新菜单角标、首页卡片的待办数量 */
+/** 审核完马上刷新菜单角标的待办数量 */
 const todoStore = useTodoStore()
 
 type Tab = 'requests' | 'online' | 'payers'
 const TABS: Tab[] = ['requests', 'online', 'payers']
-// 首页待办卡片带 ?tab=payers 之类直接打开对应的页签（列表默认就是筛待审核的）
+// 右下角提醒带 ?tab=payers 之类直接打开对应的页签（列表默认就是筛待审核的）
 const route = useRoute()
 const tabFromQuery = (): Tab => (TABS.includes(route.query.tab as Tab) ? (route.query.tab as Tab) : 'requests')
 const tab = ref<Tab>(tabFromQuery())

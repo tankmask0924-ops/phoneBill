@@ -161,7 +161,7 @@ npm run build        # 产物在 merchant-web/dist，部署在 /merchant/ 路径
 | POST/PUT/DELETE | `/admin/products`、`/{id}`、`/{id}/status`、`/batch-status`（批量上下架）、`/batch-delete`（批量删除，删不了的返回原因）；`DELETE /{id}` 是软删除，没有商户开通着、没有充值中的单才能删 | `product.manage` |
 | POST/PUT/DELETE | `/admin/product-categories`、`/{id}` | `product.manage` |
 | DELETE | `/admin/supplier-products/{id}/bindings`（一键解绑：从所有平台商品里去掉这个供应商商品） | `product.manage` |
-| GET | `/admin/dashboard/todos`（首页待办：待审核的付款账号、加款申请数量）、`/admin/funding/requests`、`/requests/{id}`、`/payer-accounts`、`/merchant-options`、`/online-payments`、`/online-payments/{id}`、`/admin/receiving-accounts`、`/admin/merchants/{id}/receiving-accounts`、`/admin/merchants/{id}/alipay-account` | `funding.view` |
+| GET | `/admin/dashboard/todos`（待办提醒：待审核的付款账号、加款申请数量）、`/admin/funding/requests`、`/requests/{id}`、`/payer-accounts`、`/merchant-options`、`/online-payments`、`/online-payments/{id}`、`/admin/receiving-accounts`、`/admin/merchants/{id}/receiving-accounts`、`/admin/merchants/{id}/alipay-account` | `funding.view` |
 | POST | `/admin/funding/requests/{id}/approve`、`/requests/{id}/reject`、`/payer-accounts/{id}/approve`、`/payer-accounts/{id}/reject`、`/online-payments/{id}/candidates`（查找到账记录）、`/online-payments/{id}/confirm`（确认入账） | `funding.review` |
 | POST/PUT | `/admin/receiving-accounts`、`/{id}`、`/{id}/status`、`/{id}/merchants`；`PUT /admin/merchants/{id}/receiving-accounts`（按商户配置）、`PUT /admin/merchants/{id}/alipay-account`（指定支付宝转账加款账户） | `funding.config` |
 | GET | `/admin/settings/public`（系统名称，登录页用） | 不用登录 |
@@ -178,7 +178,7 @@ npm run build        # 产物在 merchant-web/dist，部署在 /merchant/ 路径
 | GET | `/admin/orders`（`cancel=1` 只看申请过撤单的，撤单订单页）、`/summary`（列表汇总，筛选参数和列表一样）、`/filter-options`、`/export`、`/{id}`；`/admin/dashboard`（首页汇总，含销售额和利润）、`/admin/dashboard/order-todos`（异常订单数、等待处理订单数）、`/admin/dashboard/stats`（经营统计，按日期范围汇总省份统计、省份商品统计）；`/admin/product-stats/provinces`、`/province-products`（省份统计、省份商品统计，含成功金额和利润） | `order.view` |
 | GET/POST | `/admin/orders/{id}/query`、`/{id}/success`、`/{id}/fail`、`/{id}/notify`（手动回调，选成功 / 失败，订单按选的结果改；成功改失败还要 `order.reverse`）、`/batch-notify`（批量手动回调）、`/{id}/resupply-options`、`/{id}/resupply`（手动补单，等待处理订单的重新提交也走这个）、`/resubmit-options`（重新提交可选的全部启用中的供应商商品）、`/batch-resupply`（批量重新提交等待处理订单，同一个供应商商品、同一面值）、`/{id}/cancel`（撤单，不受商品分类撤单开关限制） | `order.manage` |
 | POST | `/admin/orders/{id}/reverse` | `order.reverse` |
-| GET | `/admin/after-sales`、`/filter-options`、`/{id}`；`/admin/after-sale-categories`；`/admin/dashboard/after-sale-todos`（待处理售后数） | `after_sale.view` |
+| GET | `/admin/after-sales`、`/refund-orders`（退款订单）、`/filter-options`、`/{id}`；`/admin/after-sale-categories`；`/admin/dashboard/after-sale-todos`（待处理售后数） | `after_sale.view` |
 | POST | `/admin/after-sales/{id}/reply`、`/{id}/note`（内部备注）、`/{id}/close`；`/admin/after-sales/images`（传图） | `after_sale.manage` |
 | POST | `/admin/after-sales/{id}/refund`（售后退款，立即入账） | `after_sale.refund` |
 | POST/PUT/DELETE | `/admin/after-sale-categories`、`/{id}`；`DELETE` 是软删除 | `after_sale.category` |

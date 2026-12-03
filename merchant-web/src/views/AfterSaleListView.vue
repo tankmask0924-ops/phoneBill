@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
-import { type AfterSale, afterSaleApi } from '@/api/portal'
+import { type AfterSale, type AfterSaleStatusCounts, afterSaleApi } from '@/api/portal'
 import AfterSaleDetailDialog from '@/components/AfterSaleDetailDialog.vue'
 import StatusTag from '@/components/StatusTag.vue'
-import { recentDays } from '@/utils/date'
+import { formatDuration } from '@/utils/date'
 import { afterSaleStatusLabels, toOptions } from '@/utils/labels'
 import { usePagedList } from '@/utils/paged'
 
@@ -16,12 +16,19 @@ type Filters = {
   dates: [string, string] | null
 }
 
+const counts = ref<AfterSaleStatusCounts | null>(null)
+const statusTabs = [{ value: '', label: '全部' }, ...toOptions(afterSaleStatusLabels)]
+
+/** 默认全部状态、不限日期 */
 const list = usePagedList<AfterSale, Filters>(
   (params) => {
     const { dates, ...rest } = params as Record<string, unknown> & { dates?: [string, string] }
-    return afterSaleApi.list(dates ? { ...rest, created_from: dates[0], created_to: dates[1] } : rest)
+    return afterSaleApi.list(dates ? { ...rest, created_from: dates[0], created_to: dates[1] } : rest).then((result) => {
+      counts.value = result.status_counts
+      return result
+    })
   },
-  { keyword: '', mobile: '', category_id: '', status: '', unread: '', dates: recentDays() },
+  { keyword: '', mobile: '', category_id: '', status: '', unread: '', dates: null },
   20,
 )
 const { rows, total, page, perPage, loading, filters } = list
@@ -56,27 +63,26 @@ onMounted(async () => {
         </el-select>
       </el-form-item>
       <el-form-item>
-        <el-select v-model="filters.status" placeholder="全部状态" clearable style="width: 130px">
-          <el-option v-for="o in toOptions(afterSaleStatusLabels)" :key="o.value" v-bind="o" />
-        </el-select>
-      </el-form-item>
-      <el-form-item>
         <el-date-picker
           v-model="filters.dates"
           type="daterange"
           value-format="YYYY-MM-DD"
-          start-placeholder="默认最近 7 天"
+          start-placeholder="发起日期"
           end-placeholder="结束日期"
-          style="width: 240px"
+          style="width: 250px"
         />
       </el-form-item>
       <el-form-item>
-        <el-checkbox v-model="filters.unread" :true-value="1" false-value="" @change="list.search">只看未读（不限日期）</el-checkbox>
+        <el-checkbox v-model="filters.unread" :true-value="1" false-value="" @change="list.search">只看未读</el-checkbox>
       </el-form-item>
       <el-form-item>
         <el-button type="primary" native-type="submit">查询</el-button>
       </el-form-item>
     </el-form>
+
+    <el-radio-group v-model="filters.status" class="tabs" @change="list.search">
+      <el-radio-button v-for="o in statusTabs" :key="o.value" :value="o.value">{{ o.label }}（{{ counts?.[(o.value || 'all') as keyof AfterSaleStatusCounts] ?? 0 }}）</el-radio-button>
+    </el-radio-group>
 
     <el-table v-loading="loading" :data="rows" border empty-text="没有售后单，可以在订单记录里对充值成功的订单发起售后">
       <el-table-column label="售后单" width="110">
@@ -100,6 +106,12 @@ onMounted(async () => {
       </el-table-column>
       <el-table-column label="状态" width="120">
         <template #default="{ row }"><StatusTag :map="afterSaleStatusLabels" :value="row.status" /></template>
+      </el-table-column>
+      <el-table-column label="售后耗时" width="150" align="right">
+        <template #default="{ row }">
+          {{ formatDuration(row.duration) }}
+          <div v-if="row.status !== 'closed'" class="muted">进行中</div>
+        </template>
       </el-table-column>
       <el-table-column prop="last_message_at" label="最近消息" width="170" />
       <el-table-column prop="created_at" label="发起时间" width="170" />
@@ -125,6 +137,10 @@ onMounted(async () => {
 </template>
 
 <style scoped>
+.tabs {
+  margin-bottom: 16px;
+}
+
 .pagination {
   justify-content: flex-end;
   margin-top: 16px;

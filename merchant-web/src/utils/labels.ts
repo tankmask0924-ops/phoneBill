@@ -57,9 +57,9 @@ export const balanceTypeLabels: LabelMap = {
 
 /** 售后单状态（商户视角） */
 export const afterSaleStatusLabels: LabelMap = {
-  pending: { label: '处理中', type: 'warning' },
-  replied: { label: '平台已回复', type: 'primary' },
-  closed: { label: '已关闭', type: 'info' },
+  pending: { label: '待处理', type: 'warning' },
+  replied: { label: '已回复', type: 'primary' },
+  closed: { label: '已完成', type: 'success' },
 }
 
 /** 加款申请、付款账号的审核状态 */

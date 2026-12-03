@@ -49,6 +49,15 @@ class AfterSaleController extends AbstractController
     #[Middleware(AdminAuthMiddleware::class)]
     #[Middleware(AdminPermissionMiddleware::class)]
     #[RequiresPermission('after_sale.view')]
+    #[GetMapping(path: 'refund-orders')]
+    public function refundOrders(): array
+    {
+        return $this->afterSaleAdminService->refundOrders($this->admin(), $this->request->all());
+    }
+
+    #[Middleware(AdminAuthMiddleware::class)]
+    #[Middleware(AdminPermissionMiddleware::class)]
+    #[RequiresPermission('after_sale.view')]
     #[GetMapping(path: 'filter-options')]
     public function filterOptions(): array
     {

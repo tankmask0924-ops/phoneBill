@@ -20,6 +20,8 @@ use App\Dao\AfterSaleMessageDao;
 use App\Dao\MerchantDao;
 use App\Dao\MerchantUserDao;
 use App\Dao\OrderDao;
+use App\Dao\SupplierDao;
+use App\Dao\SupplierProductDao;
 use App\Model\AdminUser;
 use App\Model\AfterSale;
 use App\Model\AfterSaleMessage;
@@ -49,6 +51,9 @@ class AfterSaleAdminService extends AbstractService
 
     private const MAX_PER_PAGE = 100;
 
+    /** 订单已归档时列表行里的订单信息 */
+    private const NO_ORDER = ['order_status' => null, 'order_created_at' => null, 'sale_price' => null, 'after_sale_refund' => null, 'supplier_name' => null, 'supplier_product_name' => null];
+
     #[Inject]
     protected AfterSaleService $afterSaleService;
 
@@ -63,6 +68,12 @@ class AfterSaleAdminService extends AbstractService
 
     #[Inject]
     protected OrderDao $orderDao;
+
+    #[Inject]
+    protected SupplierDao $supplierDao;
+
+    #[Inject]
+    protected SupplierProductDao $supplierProductDao;
 
     #[Inject]
     protected MerchantDao $merchantDao;
@@ -80,10 +91,11 @@ class AfterSaleAdminService extends AbstractService
     protected AdminOperationLogDao $operationLogDao;
 
     /**
-     * 待处理的按等待最久的在前，其余最新的在前。
+     * 待处理的按等待最久的在前，其余最新的在前。没选日期就不限时间（售后单量不大，免得漏处理）。
+     * status_counts 是同样的筛选条件下（不含状态）每个状态的数量。
      *
      * @param array<string, mixed> $query keyword（平台 / 商户订单号、售后单号）/ mobile / merchant_id / category_id / status / created_from / created_to
-     * @return array{data: list<array<string, mixed>>, total: int, page: int, per_page: int}
+     * @return array{data: list<array<string, mixed>>, total: int, page: int, per_page: int, status_counts: array<string, int>}
      */
     public function list(array $query): array
     {
@@ -95,20 +107,18 @@ class AfterSaleAdminService extends AbstractService
             $builder->where(static fn ($q) => $q->where('order_no', $keyword)->orWhere('merchant_order_no', $keyword)
                 ->when(ctype_digit($keyword) && strlen($keyword) < 12, static fn ($q) => $q->orWhere('id', (int) $keyword)));
         }
-        $byMobile = $this->applyMobileFilter($builder, $query['mobile'] ?? null);
+        $this->applyMobileFilter($builder, $query['mobile'] ?? null);
         foreach (['merchant_id', 'category_id'] as $field) {
             if (isset($query[$field]) && is_numeric($query[$field])) {
                 $builder->where($field, (int) $query[$field]);
             }
         }
-        $status = $query['status'] ?? null;
-        $open = in_array($status, [AfterSale::STATUS_PENDING, AfterSale::STATUS_REPLIED], true);
-        if (in_array($status, AfterSale::STATUSES, true)) {
+        $this->applyDateRange($builder, $query, true);
+        $counts = $this->afterSaleDao->statusCounts($builder);
+        $status = in_array($query['status'] ?? null, AfterSale::STATUSES, true) ? $query['status'] : null;
+        if ($status !== null) {
             $builder->where('status', $status);
         }
-        // 没关闭的不管多久都要能看到，免得漏处理
-        $this->applyDateRange($builder, $query, $keyword !== '' || $byMobile || $open);
-        $total = (clone $builder)->count();
         if ($status === AfterSale::STATUS_PENDING) {
             $builder->orderBy('pending_since')->orderBy('id');
         } else {
@@ -116,29 +126,86 @@ class AfterSaleAdminService extends AbstractService
         }
         $rows = $builder->forPage($page, $perPage)->get()->all();
         $merchants = $this->merchantNames($rows);
-        $orderIds = array_map(static fn (AfterSale $s) => $s->order_id, $rows);
-        $orders = $orderIds === [] ? [] : $this->orderDao->newQuery()->whereIn('id', $orderIds)->get(['id', 'status', 'sale_price', 'after_sale_refund'])->keyBy('id')->all();
+        $orders = $this->orderInfo(array_map(static fn (AfterSale $s) => $s->order_id, $rows));
 
         return [
-            'data' => array_map(fn (AfterSale $s) => $this->format($s, $merchants) + [
-                'order_status' => ($orders[$s->order_id] ?? null)?->status,
-                'sale_price' => ($orders[$s->order_id] ?? null)?->sale_price,
-                'after_sale_refund' => ($orders[$s->order_id] ?? null)?->after_sale_refund,
-            ], $rows),
-            'total' => $total,
+            'data' => array_map(fn (AfterSale $s) => $this->format($s, $merchants) + ($orders[$s->order_id] ?? self::NO_ORDER), $rows),
+            'total' => $counts[$status ?? 'all'],
             'page' => $page,
             'per_page' => $perPage,
+            'status_counts' => $counts,
         ];
     }
 
     /**
-     * 筛选下拉框：商户（含已删除的）。
+     * 退款订单一览：退过售后款的订单，一笔订单一行，最近退款的在前。售后退款不改订单状态，所以从退款记录联查出来。
+     * 日期按退款时间筛，不选不限；行里的次数、金额是所选日期内的，after_sale_refund 是订单累计已退。
+     * 成本、利润要有订单查看或售后退款权限才返回。
      *
-     * @return array{merchants: list<array<string, mixed>>}
+     * @param array<string, mixed> $query keyword（平台 / 商户订单号、售后单号）/ mobile / merchant_id / supplier_id / created_from / created_to
+     * @return array{data: list<array<string, mixed>>, total: int, page: int, per_page: int, summary: array{order_count: int, refund_count: int, refund_amount: string}}
+     */
+    public function refundOrders(AdminUser $operator, array $query): array
+    {
+        $page = max(1, (int) ($query['page'] ?? 1));
+        $perPage = min(self::MAX_PER_PAGE, max(1, (int) ($query['per_page'] ?? 20)));
+        $builder = $this->messageDao->refundsWithAfterSale();
+        $keyword = trim(is_string($query['keyword'] ?? null) ? $query['keyword'] : '');
+        if ($keyword !== '') {
+            $builder->where(static fn ($q) => $q->where('after_sales.order_no', $keyword)->orWhere('after_sales.merchant_order_no', $keyword)
+                ->when(ctype_digit($keyword) && strlen($keyword) < 12, static fn ($q) => $q->orWhere('after_sales.id', (int) $keyword)));
+        }
+        $this->applyMobileFilter($builder, $query['mobile'] ?? null);
+        if (isset($query['merchant_id']) && is_numeric($query['merchant_id'])) {
+            $builder->where('after_sales.merchant_id', (int) $query['merchant_id']);
+        }
+        if (isset($query['supplier_id']) && is_numeric($query['supplier_id'])) {
+            $supplierId = (int) $query['supplier_id'];
+            $builder->whereExists(static fn ($q) => $q->from('orders')->selectRaw('1')->whereColumn('orders.id', 'after_sales.order_id')->where('orders.supplier_id', $supplierId));
+        }
+        $this->applyDateRange($builder, $query, true, null, 'after_sale_messages.created_at');
+        $summary = $this->messageDao->refundSummary($builder);
+        $refunds = $this->messageDao->refundsByOrder($builder, $page, $perPage);
+        $afterSales = $this->afterSaleDao->newQuery()->whereIn('id', array_column($refunds, 'after_sale_id'))->get()->keyBy('id')->all();
+        $merchants = $this->merchantNames(array_values($afterSales));
+        $orders = $this->orderInfo(array_column($refunds, 'order_id'), $this->canSeeCost($operator));
+
+        return [
+            'data' => array_map(static function (array $r) use ($afterSales, $merchants, $orders) {
+                $s = $afterSales[$r['after_sale_id']];
+
+                return $r + [
+                    'merchant_id' => $s->merchant_id,
+                    'merchant_name' => $merchants[$s->merchant_id] ?? null,
+                    'order_no' => $s->order_no,
+                    'merchant_order_no' => $s->merchant_order_no,
+                    'mobile' => $s->mobile,
+                    'product_name' => $s->product_name,
+                    'face_value' => $s->face_value,
+                    'category_name' => $s->category_name,
+                ] + ($orders[$r['order_id']] ?? self::NO_ORDER);
+            }, $refunds),
+            'total' => $summary['order_count'],
+            'page' => $page,
+            'per_page' => $perPage,
+            'summary' => $summary,
+        ];
+    }
+
+    /**
+     * 筛选下拉框：商户、供应商（含已删除的）。
+     *
+     * @return array{merchants: list<array<string, mixed>>, suppliers: list<array{id: int, name: string}>}
      */
     public function filterOptions(): array
     {
-        return ['merchants' => $this->merchantDao->optionsWithTrashed()];
+        return [
+            'merchants' => $this->merchantDao->optionsWithTrashed(),
+            'suppliers' => array_map(
+                static fn (array $s) => ['id' => $s['id'], 'name' => $s['deleted'] ? $s['name'] . '（已删除）' : $s['name']],
+                $this->supplierDao->allWithTrashed()
+            ),
+        ];
     }
 
     /**
@@ -262,10 +329,44 @@ class AfterSaleAdminService extends AbstractService
             'created_at' => $order->created_at?->toDateTimeString(),
             'finished_at' => $order->finished_at?->toDateTimeString(),
         ];
-        foreach (['order.view', 'after_sale.refund'] as $code) {
-            if ($this->rolePermissionDao->roleHasPermission($operator->role_id, $code)) {
-                return $result + ['cost_price' => $order->cost_price, 'profit' => $order->profit];
-            }
+
+        return $this->canSeeCost($operator) ? $result + ['cost_price' => $order->cost_price, 'profit' => $order->profit] : $result;
+    }
+
+    /**
+     * 成本、利润要有订单查看或售后退款权限才给看。
+     */
+    private function canSeeCost(AdminUser $operator): bool
+    {
+        return $this->rolePermissionDao->roleHasPermission($operator->role_id, 'order.view')
+            || $this->rolePermissionDao->roleHasPermission($operator->role_id, 'after_sale.refund');
+    }
+
+    /**
+     * 列表行里的订单当前信息：状态、金额、最终的供应商和供应商商品（含已删除的）。归档的订单没有，用 NO_ORDER。
+     *
+     * @param list<int> $orderIds
+     * @return array<int, array<string, mixed>>
+     */
+    private function orderInfo(array $orderIds, bool $withCost = false): array
+    {
+        if ($orderIds === []) {
+            return [];
+        }
+        $orders = $this->orderDao->newQuery()->whereIn('id', $orderIds)
+            ->get(['id', 'status', 'sale_price', 'cost_price', 'profit', 'after_sale_refund', 'supplier_id', 'supplier_product_id', 'created_at'])->all();
+        $suppliers = $this->supplierDao->namesWithTrashed(array_values(array_filter(array_unique(array_map(static fn (Order $o) => $o->supplier_id, $orders)))));
+        $products = $this->supplierProductDao->namesWithTrashed(array_values(array_filter(array_unique(array_map(static fn (Order $o) => $o->supplier_product_id, $orders)))));
+        $result = [];
+        foreach ($orders as $o) {
+            $result[$o->id] = [
+                'order_status' => $o->status,
+                'order_created_at' => $o->created_at?->toDateTimeString(),
+                'sale_price' => $o->sale_price,
+                'after_sale_refund' => $o->after_sale_refund,
+                'supplier_name' => $suppliers[$o->supplier_id ?? 0] ?? null,
+                'supplier_product_name' => $products[$o->supplier_product_id ?? 0] ?? null,
+            ] + ($withCost ? ['cost_price' => $o->cost_price, 'profit' => $o->profit] : []);
         }
 
         return $result;
@@ -295,6 +396,7 @@ class AfterSaleAdminService extends AbstractService
             'pending_since' => $s->pending_since?->toDateTimeString(),
             'closed_by_type' => $s->closed_by_type,
             'closed_at' => $s->closed_at?->toDateTimeString(),
+            'duration' => $s->duration(),
             'created_at' => $s->created_at?->toDateTimeString(),
         ];
     }

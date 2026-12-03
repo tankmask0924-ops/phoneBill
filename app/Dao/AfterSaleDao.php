@@ -13,6 +13,7 @@ declare(strict_types=1);
 namespace App\Dao;
 
 use App\Model\AfterSale;
+use Hyperf\Database\Model\Builder;
 
 class AfterSaleDao extends AbstractDao
 {
@@ -51,6 +52,23 @@ class AfterSaleDao extends AbstractDao
     public function openIdsByOrder(array $orderIds): array
     {
         return $orderIds === [] ? [] : $this->newQuery()->whereIn('open_order_id', $orderIds)->pluck('id', 'open_order_id')->all();
+    }
+
+    /**
+     * 筛选条件下（不含状态条件）每个状态的数量，列表顶部的状态按钮用。
+     *
+     * @return array{all: int, pending: int, replied: int, closed: int}
+     */
+    public function statusCounts(Builder $builder): array
+    {
+        $rows = (clone $builder)->selectRaw('status, count(*) as total')->groupBy('status')->toBase()->pluck('total', 'status')->all();
+        $counts = ['all' => 0];
+        foreach (AfterSale::STATUSES as $status) {
+            $counts[$status] = (int) ($rows[$status] ?? 0);
+            $counts['all'] += $counts[$status];
+        }
+
+        return $counts;
     }
 
     public function pendingCount(): int

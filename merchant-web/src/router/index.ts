@@ -34,7 +34,7 @@ const router = createRouter({
       children: [
         { path: 'dashboard', name: 'dashboard', component: () => import('@/views/DashboardView.vue'), meta: { title: '首页' } },
         { path: 'orders', name: 'orders', component: () => import('@/views/OrderListView.vue'), meta: { title: '订单记录' } },
-        { path: 'after-sales', name: 'after-sales', component: () => import('@/views/AfterSaleListView.vue'), meta: { title: '售后' } },
+        { path: 'after-sales', name: 'after-sales', component: () => import('@/views/AfterSaleListView.vue'), meta: { title: '售后管理' } },
         { path: 'batch-order', name: 'batch-order', component: () => import('@/views/BatchOrderView.vue'), meta: { title: '批量下单' } },
         {
           path: 'balance-logs',

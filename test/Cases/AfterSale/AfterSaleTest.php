@@ -177,8 +177,24 @@ class AfterSaleTest extends HttpTestCase
         AfterSale::where('id', $second['id'])->update(['pending_since' => '2020-01-02 00:00:00']);
 
         $ids = fn (string $query, string $as, string $prefix) => array_column($this->ok('GET', "/{$prefix}/after-sales?{$query}", $as)['data'], 'id');
-        $this->assertSame([$second['id']], $ids("merchant_id={$merchant->id}", $admin, 'admin'), '默认最近 7 天');
-        $this->assertSame([$second['id'], $first['id']], $ids("merchant_id={$merchant->id}&status=pending", $admin, 'admin'), '待处理不限日期，等最久的在前');
+        $this->assertSame([$second['id'], $first['id']], $ids("merchant_id={$merchant->id}", $admin, 'admin'), '默认全部状态、不限日期，最新的在前');
+        AfterSale::where('id', $first['id'])->update(['pending_since' => '2020-01-01 00:00:00']);
+        $this->assertSame([$first['id'], $second['id']], $ids("merchant_id={$merchant->id}&status=pending", $admin, 'admin'), '待处理的等最久的在前');
+        $this->assertSame([$second['id']], $ids("merchant_id={$merchant->id}&created_from=" . date('Y-m-d'), $admin, 'admin'), '选了日期就按日期');
+
+        // 状态数量：跟着筛选条件走、不受选的状态影响；耗时：完成的是发起到完成，没完成的到现在
+        AfterSale::where('id', $first['id'])->update(['status' => AfterSale::STATUS_CLOSED, 'created_at' => '2020-01-01 00:00:00', 'closed_at' => '2020-01-01 01:00:05', 'pending_since' => null]);
+        foreach (["/admin/after-sales?merchant_id={$merchant->id}" => $admin, '/merchant/after-sales?x=1' => $token] as $path => $as) {
+            $all = $this->ok('GET', $path, $as);
+            $this->assertSame(['all' => 2, 'pending' => 1, 'replied' => 0, 'closed' => 1], $all['status_counts']);
+            $closed = $this->ok('GET', "{$path}&status=closed", $as);
+            $this->assertSame([1, $all['status_counts'], 3605], [$closed['total'], $closed['status_counts'], $closed['data'][0]['duration']]);
+            $this->assertLessThan(60, $this->ok('GET', "{$path}&status=pending", $as)['data'][0]['duration']);
+            $none = $this->ok('GET', "{$path}&keyword=no_such", $as);
+            $this->assertSame([0, 0, 0, 0], array_values($none['status_counts']));
+        }
+        AfterSale::where('id', $first['id'])->update(['status' => AfterSale::STATUS_PENDING]);
+
         foreach ([['admin', $admin], ['merchant', $token]] as [$prefix, $as]) {
             $this->assertSame([$first['id']], $ids("keyword={$o1->order_no}", $as, $prefix));
             $this->assertSame([$second['id']], $ids("keyword={$o2->merchant_order_no}", $as, $prefix));
@@ -187,7 +203,14 @@ class AfterSaleTest extends HttpTestCase
             $this->assertSame([], $ids('keyword=no_such', $as, $prefix), '筛不出数据');
         }
         $row = $this->ok('GET', "/admin/after-sales?keyword={$o1->order_no}", $admin)['data'][0];
-        $this->assertSame([$merchant->name, 'success', '99.50', '0.00'], [$row['merchant_name'], $row['order_status'], $row['sale_price'], $row['after_sale_refund']]);
+        $this->assertSame([$merchant->name, 'success', '99.50', '0.00', null], [$row['merchant_name'], $row['order_status'], $row['sale_price'], $row['after_sale_refund'], $row['supplier_name']]);
+        $sp = $this->createSupplierProduct($supplier = $this->createSupplier(), ['cmcc']);
+        Order::where('id', $o1->id)->update(['supplier_id' => $supplier->id, 'supplier_product_id' => $sp->id]);
+        $row = $this->ok('GET', "/admin/after-sales?keyword={$o1->order_no}", $admin)['data'][0];
+        $this->assertSame([$supplier->name, $sp->name], [$row['supplier_name'], $row['supplier_product_name']]);
+        foreach (['supplier_name', 'supplier_product_name', 'order_status'] as $internal) {
+            $this->assertArrayNotHasKey($internal, $this->ok('GET', "/merchant/after-sales?keyword={$o1->order_no}", $token)['data'][0], '商户看不到供应商');
+        }
         $this->assertContains($merchant->id, array_column($this->ok('GET', '/admin/after-sales/filter-options', $admin)['merchants'], 'id'));
         $this->assertGreaterThanOrEqual(2, $this->ok('GET', '/admin/dashboard/after-sale-todos', $admin)['pending_after_sales']);
     }
@@ -201,7 +224,7 @@ class AfterSaleTest extends HttpTestCase
         $manage = $this->adminToken(['after_sale.view', 'after_sale.manage']);
         $path = "/admin/after-sales/{$s['id']}";
 
-        foreach (['/admin/after-sales', $path, '/admin/after-sale-categories', '/admin/dashboard/after-sale-todos', '/admin/after-sales/filter-options'] as $get) {
+        foreach (['/admin/after-sales', $path, '/admin/after-sale-categories', '/admin/dashboard/after-sale-todos', '/admin/after-sales/filter-options', '/admin/after-sales/refund-orders'] as $get) {
             $this->rejected(403, 'GET', $get, $none);
         }
         foreach (['reply', 'note', 'close'] as $action) {

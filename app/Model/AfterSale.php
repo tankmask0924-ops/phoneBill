@@ -49,7 +49,7 @@ class AfterSale extends Model
     /** 已回复：等商户 */
     public const STATUS_REPLIED = 'replied';
 
-    /** 已关闭：双方不能再发消息，也不能再退款 */
+    /** 已完成：双方不能再发消息，也不能再退款 */
     public const STATUS_CLOSED = 'closed';
 
     public const STATUSES = [self::STATUS_PENDING, self::STATUS_REPLIED, self::STATUS_CLOSED];
@@ -86,6 +86,14 @@ class AfterSale extends Model
         'pending_since' => 'datetime',
         'closed_at' => 'datetime',
     ];
+
+    /**
+     * 售后耗时（秒）：发起到完成；没完成的是到现在为止。
+     */
+    public function duration(): int
+    {
+        return $this->created_at === null ? 0 : max(0, ($this->closed_at ?? Carbon::now())->getTimestamp() - $this->created_at->getTimestamp());
+    }
 
     public function isClosed(): bool
     {

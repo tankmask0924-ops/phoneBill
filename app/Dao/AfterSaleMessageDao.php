@@ -13,6 +13,7 @@ declare(strict_types=1);
 namespace App\Dao;
 
 use App\Model\AfterSaleMessage;
+use Hyperf\Database\Model\Builder;
 
 class AfterSaleMessageDao extends AbstractDao
 {
@@ -28,6 +29,53 @@ class AfterSaleMessageDao extends AbstractDao
         return $this->newQuery()->where('after_sale_id', $afterSaleId)
             ->when(! $withNotes, static fn ($q) => $q->where('type', '!=', AfterSaleMessage::TYPE_NOTE))
             ->orderBy('id')->get()->all();
+    }
+
+    /**
+     * 退款记录联查售后单（字段要带表名：两张表有同名字段）。
+     */
+    public function refundsWithAfterSale(): Builder
+    {
+        return $this->newQuery()->join('after_sales', 'after_sales.id', '=', 'after_sale_messages.after_sale_id')
+            ->where('after_sale_messages.type', AfterSaleMessage::TYPE_REFUND);
+    }
+
+    /**
+     * 退款记录按订单汇总，最近退款的在前：次数、金额、最近退款时间、最近的售后单。
+     *
+     * @return list<array{order_id: int, after_sale_id: int, refund_count: int, refund_amount: string, last_refund_at: string}>
+     */
+    public function refundsByOrder(Builder $builder, int $page, int $perPage): array
+    {
+        return (clone $builder)->selectRaw('after_sales.order_id, max(after_sales.id) as after_sale_id, count(*) as refund_count,
+                sum(after_sale_messages.amount) as refund_amount, max(after_sale_messages.created_at) as last_refund_at, max(after_sale_messages.id) as last_id')
+            ->groupBy('after_sales.order_id')
+            ->orderByDesc('last_id')
+            ->forPage($page, $perPage)->toBase()->get()
+            ->map(static fn ($r) => [
+                'order_id' => (int) $r->order_id,
+                'after_sale_id' => (int) $r->after_sale_id,
+                'refund_count' => (int) $r->refund_count,
+                'refund_amount' => bcadd((string) $r->refund_amount, '0', 2),
+                'last_refund_at' => (string) $r->last_refund_at,
+            ])->all();
+    }
+
+    /**
+     * 筛选条件下退款的订单数、次数、金额合计。
+     *
+     * @return array{order_count: int, refund_count: int, refund_amount: string}
+     */
+    public function refundSummary(Builder $builder): array
+    {
+        $row = (clone $builder)->selectRaw('count(distinct after_sales.order_id) as order_count, count(*) as refund_count, coalesce(sum(after_sale_messages.amount), 0) as refund_amount')
+            ->toBase()->first();
+
+        return [
+            'order_count' => (int) $row->order_count,
+            'refund_count' => (int) $row->refund_count,
+            'refund_amount' => bcadd((string) $row->refund_amount, '0', 2),
+        ];
     }
 
     public function countForAfterSale(int $afterSaleId): int

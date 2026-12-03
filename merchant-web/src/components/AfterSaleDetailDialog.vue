@@ -85,9 +85,9 @@ async function close() {
     return
   }
   try {
-    await ElMessageBox.confirm('确认问题已解决并关闭这张售后单？关闭后双方都不能再发消息，需要的话可以对订单重新发起售后。', '问题已解决', {
+    await ElMessageBox.confirm('确认问题已解决、完成这张售后单？完成后双方都不能再发消息，需要的话可以对订单重新发起售后。', '问题已解决', {
       type: 'warning',
-      confirmButtonText: '确认关闭',
+      confirmButtonText: '确认完成',
     })
   } catch {
     return
@@ -127,7 +127,7 @@ async function close() {
             <div v-if="m.type === 'refund' || m.type === 'close'" class="event">
               <div>
                 <template v-if="m.type === 'refund'">平台退款 <b class="amount">+{{ m.amount }}</b> 元</template>
-                <template v-else>{{ m.sender_type === 'admin' ? '平台关闭了售后单' : '你关闭了售后单（问题已解决）' }}</template>
+                <template v-else>{{ m.sender_type === 'admin' ? '平台已完成售后' : '你确认问题已解决，售后完成' }}</template>
                 <span class="time">{{ m.created_at }}</span>
               </div>
               <div v-if="m.content" class="event-content">{{ m.content }}</div>
@@ -158,7 +158,7 @@ async function close() {
           <el-input v-model="content" type="textarea" :rows="3" maxlength="1000" show-word-limit placeholder="补充说明" />
           <AfterSaleImages ref="images" />
         </div>
-        <p v-else class="closed">售后单已关闭。还有问题可以在订单记录里对这笔订单重新发起售后。</p>
+        <p v-else class="closed">售后单已完成。还有问题可以在订单记录里对这笔订单重新发起售后。</p>
       </template>
     </div>
     <template #footer>

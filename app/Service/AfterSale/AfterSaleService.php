@@ -291,7 +291,7 @@ class AfterSaleService extends AbstractService
                 throw new HttpException(404, '售后单不存在');
             }
             if ($s->isClosed() && ! $allowClosed) {
-                throw new HttpException(422, '售后单已关闭');
+                throw new HttpException(422, '售后单已完成');
             }
             if ($this->messageDao->countForAfterSale($s->id) >= self::MAX_MESSAGES) {
                 throw new HttpException(422, '这张售后单的消息已经到上限，不能再发');

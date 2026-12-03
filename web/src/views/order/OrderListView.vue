@@ -894,6 +894,7 @@ onMounted(async () => {
           <el-button v-if="row.batch_no" link type="primary" class="batch-no" @click="filterBatch(row.batch_no)">{{ row.batch_no }}</el-button>
         </template>
       </el-table-column>
+      <el-table-column prop="product_name" label="商品名称" min-width="140" />
       <el-table-column label="号码" width="290" class-name="nowrap-cell">
         <template #default="{ row }">
           {{ row.mobile }}

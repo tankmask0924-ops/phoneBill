@@ -152,7 +152,7 @@ export function provincesLabel(provinces: string[]): string {
 export const afterSaleStatusLabels: LabelMap = {
   pending: { label: '待处理', type: 'warning' },
   replied: { label: '已回复', type: 'primary' },
-  closed: { label: '已关闭', type: 'info' },
+  closed: { label: '已完成', type: 'success' },
 }
 
 /** 加款申请、商户付款账号的审核状态 */
@@ -288,6 +288,6 @@ export const operationActionLabels: LabelMap = {
   delete_after_sale_category: { label: '删除售后分类' },
   reply: { label: '回复售后单' },
   note: { label: '售后单内部备注' },
-  close_after_sale: { label: '关闭售后单' },
+  close_after_sale: { label: '完成售后单' },
   refund_after_sale: { label: '售后退款' },
 }
