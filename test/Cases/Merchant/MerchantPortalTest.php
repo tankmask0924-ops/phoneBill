@@ -182,8 +182,13 @@ class MerchantPortalTest extends HttpTestCase
         Order::where('id', $manual->id)->update(['manual_only' => true, 'manual_notified_at' => null]);
         $get = fn (array $query) => $this->body($this->jsonRequest('GET', '/merchant/orders?' . http_build_query($query), $token));
 
+        $summary = fn (array $query) => $this->body($this->jsonRequest('GET', '/merchant/orders/summary?' . http_build_query($query), $token));
+        $other = $this->createMerchant();
+        $this->createOrder($other, Order::STATUS_SUCCESS);
+
         $all = $get([]);
         $this->assertSame(4, $all['total']);
+        $this->assertArrayNotHasKey('summary', $all);
         // 耗时：下单到出结果的秒数；没出结果、人工处理单手动回调前都是 null
         $durations = array_column($all['data'], 'duration', 'id');
         $this->assertSame(30, $durations[$success->id]);
@@ -198,15 +203,16 @@ class MerchantPortalTest extends HttpTestCase
             'success_rate' => '66.66',
             'amount' => '149.30',
             'avg_duration' => 20,
-        ], $all['summary']);
+        ], $summary(['per_page' => 1, 'page' => 2, 'merchant_id' => $other->id]), '只算自己的，不受分页影响');
 
         $this->assertSame([$small->id], array_column($get(['face_value' => 50])['data'], 'id'));
         $this->assertSame([$success->id], array_column($get(['category_id' => $category->id])['data'], 'id'));
         $empty = $get(['face_value' => 999]);
         $this->assertSame([], $empty['data']);
-        $this->assertSame(0, $empty['summary']['order_count']);
-        $this->assertNull($empty['summary']['success_rate']);
-        $this->assertSame('0.00', $empty['summary']['amount']);
+        $this->assertSame(0, $empty['total']);
+        $empty = $summary(['face_value' => 999]);
+        $this->assertSame([0, null, '0.00', null], [$empty['order_count'], $empty['success_rate'], $empty['amount'], $empty['avg_duration']]);
+        $this->assertSame(401, $this->client->request('GET', '/merchant/orders/summary')->getStatusCode());
 
         $options = $this->body($this->jsonRequest('GET', '/merchant/order-filter-options', $token));
         $this->assertSame([100], $options['face_values'], '只取已开通商品的面值');

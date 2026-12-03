@@ -137,10 +137,10 @@ class MerchantPortalService extends AbstractService
     }
 
     /**
-     * summary 是当前筛选条件下全部订单（不只这一页）的汇总，见 orderSummary()。
+     * 汇总单独一个接口（orderSummary()）：要逐行读金额，数据量大时比查一页慢得多，不能拖住列表。
      *
      * @param array<string, mixed> $query 见 filteredOrders()
-     * @return array{data: list<array<string, mixed>>, total: int, page: int, per_page: int, summary: array<string, mixed>}
+     * @return array{data: list<array<string, mixed>>, total: int, page: int, per_page: int}
      */
     public function orders(Merchant $merchant, array $query): array
     {
@@ -148,15 +148,46 @@ class MerchantPortalService extends AbstractService
         $perPage = min(self::MAX_ORDER_PER_PAGE, max(1, (int) ($query['per_page'] ?? 20)));
 
         $builder = $this->filteredOrders($merchant, $query);
-        $summary = $this->orderSummary($builder);
+        $total = (clone $builder)->count();
         $orders = $builder->orderByDesc('id')->forPage($page, $perPage)->get();
 
         return [
             'data' => $this->presentOrders($orders->all()),
-            'total' => $summary['order_count'],
+            'total' => $total,
             'page' => $page,
             'per_page' => $perPage,
-            'summary' => $summary,
+        ];
+    }
+
+    /**
+     * 筛选条件下全部订单（不只这一页）的汇总：成功率 = 成功 /（成功 + 失败），消费金额和平均耗时只算成功的订单。
+     * 成功、失败按商户看到的状态算：人工处理单手动回调之前算处理中（和 whereMerchantStatus() 一致）。
+     *
+     * @param array<string, mixed> $query 见 filteredOrders()，和列表用同样的筛选条件
+     * @return array{order_count: int, success_count: int, failed_count: int, processing_count: int, success_rate: null|string, amount: string, avg_duration: null|int}
+     */
+    public function orderSummary(Merchant $merchant, array $query): array
+    {
+        $visible = '(manual_only = 0 or manual_notified_at is not null)';
+        $row = $this->filteredOrders($merchant, $query)->selectRaw(
+            "count(*) as order_count,
+            coalesce(sum(status = 'success' and {$visible}), 0) as success_count,
+            coalesce(sum(status = 'failed' and {$visible}), 0) as failed_count,
+            coalesce(sum(case when status = 'success' and {$visible} then sale_price end), 0) as amount,
+            avg(case when status = 'success' and {$visible} and finished_at is not null then timestampdiff(second, created_at, finished_at) end) as avg_duration"
+        )->toBase()->first();
+        $orders = (int) $row->order_count;
+        $success = (int) $row->success_count;
+        $failed = (int) $row->failed_count;
+
+        return [
+            'order_count' => $orders,
+            'success_count' => $success,
+            'failed_count' => $failed,
+            'processing_count' => $orders - $success - $failed,
+            'success_rate' => ProductStatsService::rate($success, $failed),
+            'amount' => bcadd((string) $row->amount, '0', 2),
+            'avg_duration' => $row->avg_duration === null ? null : (int) round((float) $row->avg_duration),
         ];
     }
 
@@ -428,37 +459,6 @@ class MerchantPortalService extends AbstractService
 
             return $presented;
         }, $orders);
-    }
-
-    /**
-     * 筛选条件下全部订单的汇总：成功率 = 成功 /（成功 + 失败），消费金额和平均耗时只算成功的订单。
-     * 成功、失败按商户看到的状态算：人工处理单手动回调之前算处理中（和 whereMerchantStatus() 一致）。
-     *
-     * @return array{order_count: int, success_count: int, failed_count: int, processing_count: int, success_rate: null|string, amount: string, avg_duration: null|int}
-     */
-    private function orderSummary(Builder $builder): array
-    {
-        $visible = '(manual_only = 0 or manual_notified_at is not null)';
-        $row = (clone $builder)->selectRaw(
-            "count(*) as order_count,
-            coalesce(sum(status = 'success' and {$visible}), 0) as success_count,
-            coalesce(sum(status = 'failed' and {$visible}), 0) as failed_count,
-            coalesce(sum(case when status = 'success' and {$visible} then sale_price end), 0) as amount,
-            avg(case when status = 'success' and {$visible} and finished_at is not null then timestampdiff(second, created_at, finished_at) end) as avg_duration"
-        )->toBase()->first();
-        $orders = (int) $row->order_count;
-        $success = (int) $row->success_count;
-        $failed = (int) $row->failed_count;
-
-        return [
-            'order_count' => $orders,
-            'success_count' => $success,
-            'failed_count' => $failed,
-            'processing_count' => $orders - $success - $failed,
-            'success_rate' => ProductStatsService::rate($success, $failed),
-            'amount' => bcadd((string) $row->amount, '0', 2),
-            'avg_duration' => $row->avg_duration === null ? null : (int) round((float) $row->avg_duration),
-        ];
     }
 
     /**

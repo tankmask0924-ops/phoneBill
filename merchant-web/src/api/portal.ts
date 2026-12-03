@@ -450,7 +450,9 @@ export const announcementApi = {
 export const portalApi = {
   dashboard: () => http.get<Dashboard>('/merchant/dashboard'),
   /** mobile 可以是多个手机号（换行、空格、逗号分隔，最多 200 个） */
-  orders: (params: Query) => http.get<Paged<Order> & { summary: OrderSummary }>('/merchant/orders', params),
+  orders: (params: Query) => http.get<Paged<Order>>('/merchant/orders', params),
+  /** 当前筛选条件下全部订单（不只这一页）的汇总，参数和列表一样；数据量大时比列表慢，单独加载 */
+  orderSummary: (params: Query) => http.get<OrderSummary>('/merchant/orders/summary', params),
   orderFilterOptions: () => http.get<OrderFilterOptions>('/merchant/order-filter-options'),
   order: (id: number) => http.get<OrderDetail>(`/merchant/orders/${id}`),
   /** 撤单：商品开了撤单才能撤；cancelling 已申请、等上游结果，cancelled 没提交出去，已直接失败退款；撤不了的 422 带原因 */

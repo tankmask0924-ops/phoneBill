@@ -55,6 +55,12 @@ class PortalController extends AbstractController
         return $this->portalService->orders($this->merchant(), $this->request->all());
     }
 
+    #[GetMapping(path: 'orders/summary')]
+    public function orderSummary(): array
+    {
+        return $this->portalService->orderSummary($this->merchant(), $this->request->all());
+    }
+
     #[GetMapping(path: 'order-filter-options')]
     public function orderFilterOptions(): array
     {

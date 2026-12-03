@@ -31,8 +31,42 @@ function toParams(params: Record<string, unknown>): Record<string, unknown> {
   return dates ? { ...rest, created_from: dates[0], created_to: dates[1] } : rest
 }
 
-/** 当前筛选条件下全部订单的汇总，跟列表一起返回 */
+/** 当前筛选条件下全部订单的汇总：比列表慢，单独加载，不挡列表 */
 const summary = ref<OrderSummary | null>(null)
+const summaryLoading = ref(false)
+/** 上次汇总用的筛选条件，只翻页时条件没变，不重新算 */
+let summaryKey = ''
+let summarySeq = 0
+
+async function loadSummary(params: Record<string, unknown>, force: boolean) {
+  const { page: _page, per_page: _perPage, ...conditions } = params
+  const key = JSON.stringify(conditions)
+  if (!force && key === summaryKey) {
+    return
+  }
+  summaryKey = key
+  const seq = ++summarySeq
+  summaryLoading.value = true
+  try {
+    const result = await portalApi.orderSummary(conditions)
+    if (seq === summarySeq) {
+      summary.value = result
+    }
+  } catch {
+    // 请求层已经提示过；旧的数字对不上新条件，清掉
+    if (seq === summarySeq) {
+      summary.value = null
+      summaryKey = ''
+    }
+  } finally {
+    if (seq === summarySeq) {
+      summaryLoading.value = false
+    }
+  }
+}
+
+/** 点查询、撤单后：条件没变也要重新算汇总 */
+let refreshSummary = true
 
 const STATUS_TIPS: Record<string, string> = {
   abnormal: '订单处理异常，平台正在人工核实，结果出来后会回调通知',
@@ -65,6 +99,7 @@ async function cancelOrder(o: Order) {
     if (detail.value?.id === o.id) {
       detail.value = await portalApi.order(o.id)
     }
+    refreshSummary = true
     await list.load()
   } finally {
     cancelling.value = false
@@ -77,15 +112,21 @@ const statusOptions = toOptions(orderStatusLabels)
   .map((o) => (o.value === 'processing' ? { ...o, label: '充值中（含异常、超时、等待处理、撤单中）' } : o))
 
 const list = usePagedList<Order, Filters>(
-  (params) =>
-    portalApi.orders(toParams(params)).then((result) => {
-      summary.value = result.summary
-      return result
-    }),
+  (params) => {
+    const query = toParams(params)
+    loadSummary(query, refreshSummary)
+    refreshSummary = false
+    return portalApi.orders(query)
+  },
   { keyword: '', batch_no: '', source: '', mobile: '', status: '', operator: '', province: '', face_value: '', category_id: '', dates: recentDays() },
   20,
 )
 const { rows, total, page, perPage, loading, filters } = list
+
+async function search() {
+  refreshSummary = true
+  await list.search()
+}
 
 const exporting = ref(false)
 
@@ -103,7 +144,7 @@ function filterBatch(batchNo: string) {
   filters.batch_no = batchNo
   filters.dates = null
   detailVisible.value = false
-  list.search()
+  search()
 }
 
 const detailVisible = ref(false)
@@ -184,7 +225,7 @@ onMounted(async () => {
 
 <template>
   <el-card shadow="never">
-    <el-form inline @submit.prevent="list.search">
+    <el-form inline @submit.prevent="search">
       <el-form-item>
         <el-input v-model="filters.keyword" placeholder="平台 / 商户订单号" clearable style="width: 200px" />
       </el-form-item>
@@ -257,25 +298,25 @@ onMounted(async () => {
       </el-form-item>
     </el-form>
 
-    <div v-if="summary" class="summary">
+    <div v-loading="summaryLoading" class="summary">
       <div class="summary-item">
         <div class="summary-label">订单数</div>
-        <div class="summary-value">{{ summary.order_count }}</div>
-        <div class="summary-sub">成功 {{ summary.success_count }} · 失败 {{ summary.failed_count }} · 充值中 {{ summary.processing_count }}</div>
+        <div class="summary-value">{{ summary?.order_count ?? '-' }}</div>
+        <div class="summary-sub">成功 {{ summary?.success_count ?? '-' }} · 失败 {{ summary?.failed_count ?? '-' }} · 充值中 {{ summary?.processing_count ?? '-' }}</div>
       </div>
       <div class="summary-item">
         <div class="summary-label">成功率</div>
-        <div class="summary-value">{{ summary.success_rate === null ? '-' : `${summary.success_rate}%` }}</div>
+        <div class="summary-value">{{ summary?.success_rate ? `${summary.success_rate}%` : '-' }}</div>
         <div class="summary-sub">成功 /（成功 + 失败）</div>
       </div>
       <div class="summary-item">
         <div class="summary-label">消费金额（元）</div>
-        <div class="summary-value">{{ summary.amount }}</div>
+        <div class="summary-value">{{ summary?.amount ?? '-' }}</div>
         <div class="summary-sub">成功订单的扣款合计</div>
       </div>
       <div class="summary-item">
         <div class="summary-label">平均耗时</div>
-        <div class="summary-value">{{ formatDuration(summary.avg_duration) }}</div>
+        <div class="summary-value">{{ formatDuration(summary?.avg_duration) }}</div>
         <div class="summary-sub">成功订单：下单到成功</div>
       </div>
     </div>

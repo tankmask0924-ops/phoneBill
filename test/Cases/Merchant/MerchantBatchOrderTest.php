@@ -173,14 +173,14 @@ class MerchantBatchOrderTest extends HttpTestCase
         $byBatch = $list(['batch_no' => $batchNo]);
         $this->assertEqualsCanonicalizing([$first, $second], array_column($byBatch['data'], 'mobile'));
         $this->assertSame([[Order::SOURCE_BATCH, $batchNo], [Order::SOURCE_BATCH, $batchNo]], array_map(static fn (array $r) => [$r['source'], $r['batch_no']], $byBatch['data']));
-        $this->assertSame(2, $byBatch['summary']['order_count']);
+        $this->assertSame(2, $this->body($this->jsonRequest('GET', '/merchant/orders/summary?' . http_build_query(['batch_no' => $batchNo]), $token))['order_count']);
         // 按来源筛
         $this->assertSame([$api->order_no], array_column($list(['source' => 'api'])['data'], 'order_no'));
         $this->assertCount(2, $list(['source' => 'batch'])['data']);
         $this->assertCount(3, $list(['source' => 'nope'])['data'], '不认识的来源不筛');
         // 查不到的批次：200、空列表
         $empty = $list(['batch_no' => 'B' . bin2hex(random_bytes(8))]);
-        $this->assertSame([[], 0], [$empty['data'], $empty['summary']['order_count']]);
+        $this->assertSame([[], 0], [$empty['data'], $empty['total']]);
         // 详情也带来源和批次号
         $detail = $this->body($this->jsonRequest('GET', '/merchant/orders/' . $batchOrders[0]->id, $token));
         $this->assertSame([Order::SOURCE_BATCH, $batchNo], [$detail['source'], $detail['batch_no']]);
