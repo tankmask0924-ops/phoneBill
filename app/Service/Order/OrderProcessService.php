@@ -40,6 +40,7 @@ use Throwable;
  * - 同一时间一个订单最多只有一次「处理中」的提交，结果没出来之前绝不换供应商（防重复充值）；
  * - 所有状态变更都是带条件的更新，回调、查单、人工操作同时到达也只生效一次；
  * - 退款和订单改为失败在同一个事务里；异步任务一律在事务提交后再推；
+ * - 部分售后退款过的订单（Order::$after_sale_refund）改失败只退剩下的，失败改回成功也只扣剩下的，利润按扣减后的算，不会重复退；
  * - 商品分类开了压单的，供应商明确失败就转压单（Order::STATUS_HELD），不换下一家、不退款，人工重新提交或置失败（见 hold()）；
  * - 撤单中的订单（Order::isCancelling()，见 OrderCancelService）：上游明确失败就直接失败退款，不换下一家、不压单；
  *   成功照常改成功（撤单状态由 OrderDao::transition() 一起了结）。
@@ -307,7 +308,7 @@ class OrderProcessService extends AbstractService
                 'notify_status' => $notify ? Order::NOTIFY_PENDING : Order::NOTIFY_NONE,
             ]);
             if ($changed) {
-                $this->balanceService->change($order->merchant_id, MerchantBalanceLog::TYPE_ORDER_REFUND, $order->sale_price, $order->id, '订单失败退款');
+                $this->refundRemaining($order, '订单失败退款');
             }
 
             return $changed;
@@ -411,7 +412,7 @@ class OrderProcessService extends AbstractService
                 foreach ($attempts as $attempt) {
                     $this->attemptDao->transition($attempt->id, OrderAttempt::STATUS_PROCESSING, OrderAttempt::STATUS_FAILED, ['message' => mb_substr($note, 0, 255), 'finished_at' => $now]);
                 }
-                $this->balanceService->change($order->merchant_id, MerchantBalanceLog::TYPE_ORDER_REFUND, $order->sale_price, $order->id, '手动回调置为失败退款');
+                $this->refundRemaining($order, '手动回调置为失败退款');
 
                 return true;
             }
@@ -430,8 +431,11 @@ class OrderProcessService extends AbstractService
                 $this->attemptDao->transition($attempt->id, OrderAttempt::STATUS_PROCESSING, OrderAttempt::STATUS_SUCCESS, ['message' => mb_substr($note, 0, 255), 'finished_at' => $now]);
             }
             if ($order->status === Order::STATUS_FAILED) {
-                // 失败时已经退过款，改成功要重新扣。钱已经花在供应商那边，可用额度不够也照扣（余额可能超出授信变成更多的负数）
-                $this->balanceService->change($order->merchant_id, MerchantBalanceLog::TYPE_ORDER_PAY, bcmul($order->sale_price, '-1', 2), $order->id, '手动回调失败改为成功，重新扣款', null, true);
+                // 失败时已经退过款，改成功要重新扣（售后退过的部分不扣）。钱已经花在供应商那边，可用额度不够也照扣（余额可能超出授信变成更多的负数）
+                $charge = $this->orderDao->lockForUpdate($order->id)?->refundableAmount() ?? $order->refundableAmount();
+                if (bccomp($charge, '0', 2) > 0) {
+                    $this->balanceService->change($order->merchant_id, MerchantBalanceLog::TYPE_ORDER_PAY, bcmul($charge, '-1', 2), $order->id, '手动回调失败改为成功，重新扣款', null, true);
+                }
             }
 
             return true;
@@ -553,11 +557,23 @@ class OrderProcessService extends AbstractService
     }
 
     /**
-     * 利润 = 扣款 - 这次提交的成本。
+     * 订单改失败退款，在改状态的事务里调用：只退还没退给商户的（扣款 - 售后退款），已经全退了的不再写流水。
+     * 锁住订单重新读，和售后退款（AfterSaleRefundService）互斥，不会多退。
+     */
+    private function refundRemaining(Order $order, string $remark): void
+    {
+        $amount = $this->orderDao->lockForUpdate($order->id)?->refundableAmount() ?? $order->refundableAmount();
+        if (bccomp($amount, '0', 2) > 0) {
+            $this->balanceService->change($order->merchant_id, MerchantBalanceLog::TYPE_ORDER_REFUND, $amount, $order->id, $remark);
+        }
+    }
+
+    /**
+     * 利润 = 扣款 - 售后退款 - 这次提交的成本。
      */
     private static function profit(?Order $order, OrderAttempt $attempt): ?string
     {
-        return $order === null || $attempt->cost_price === null ? null : bcsub($order->sale_price, $attempt->cost_price, 2);
+        return $order === null || $attempt->cost_price === null ? null : bcsub($order->refundableAmount(), $attempt->cost_price, 2);
     }
 
     /**

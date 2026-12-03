@@ -38,7 +38,7 @@ async function saveNotify() {
 }
 
 // ---- 下单设置 ----
-const orderSetting = reactive<OrderSetting>({ duplicate_window_minutes: 10, timeout_minutes: 120 })
+const orderSetting = reactive<OrderSetting>({ duplicate_window_minutes: 10, timeout_minutes: 120, after_sale_days: 30 })
 const orderSaving = ref(false)
 
 async function saveOrder() {
@@ -177,6 +177,11 @@ onMounted(async () => {
           一直没提交出去的转为「异常」，等人工处理。10 ~ 4320 分钟（3 天）。
         </div>
       </el-form-item>
+      <el-form-item label="售后期限">
+        <el-input-number v-model="orderSetting.after_sale_days" :min="0" :max="365" :step="1" step-strictly controls-position="right" />
+        <span class="unit">天</span>
+        <div class="tip">商户可以在订单充值成功后的这段时间内发起售后，过了期限不能新发起，已有的售后单可以继续沟通。填 0 表示不限。</div>
+      </el-form-item>
       <el-form-item>
         <el-button type="primary" :loading="orderSaving" @click="saveOrder">保存</el-button>
       </el-form-item>
@@ -189,7 +194,7 @@ onMounted(async () => {
 
   <el-card v-loading="loading" shadow="never" header="图片存储（腾讯云 COS）">
     <el-alert type="info" :closable="false" show-icon class="tip-bar">
-      商户上传的打款凭证存在这里。存储桶请设为<b>私有读写</b>，图片只通过 10 分钟有效的临时链接查看；
+      商户上传的打款凭证、售后图片存在这里。存储桶请设为<b>私有读写</b>，图片只通过 10 分钟有效的临时链接查看；
       建议用子账号的 SecretId / SecretKey，只授予这个存储桶的读写权限。
     </el-alert>
     <el-form ref="formRef" :model="form" :rules="rules" label-width="110px" style="max-width: 560px">

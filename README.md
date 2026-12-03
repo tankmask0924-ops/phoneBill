@@ -94,7 +94,7 @@ docker exec pb php bin/hyperf.php stats:product-daily 2026-10-05 --days=7   # 20
 docker exec pb php bin/hyperf.php stats:merchant-statement 2026-11-29 --days=7
 ```
 
-省份统计（按省份、运营商、最终供应商的成功率、成功金额、利润）和省份商品统计（供应商换成平台商品）每小时整点重算当天，0～3 点顺带重算前一天；手动重算（两个一起算）：
+省份统计（按省份、运营商、最终供应商的成功率、成功金额、利润）和省份商品统计（供应商换成平台商品）每小时整点重算当天，0～3 点顺带重算前一天，3 点 40 分重算前一天退过售后款的订单的下单日期；手动重算（两个一起算）：
 
 ```bash
 docker exec pb php bin/hyperf.php stats:province-daily                        # 默认今天
@@ -165,7 +165,7 @@ npm run build        # 产物在 merchant-web/dist，部署在 /merchant/ 路径
 | POST | `/admin/funding/requests/{id}/approve`、`/requests/{id}/reject`、`/payer-accounts/{id}/approve`、`/payer-accounts/{id}/reject`、`/online-payments/{id}/candidates`（查找到账记录）、`/online-payments/{id}/confirm`（确认入账） | `funding.review` |
 | POST/PUT | `/admin/receiving-accounts`、`/{id}`、`/{id}/status`、`/{id}/merchants`；`PUT /admin/merchants/{id}/receiving-accounts`（按商户配置）、`PUT /admin/merchants/{id}/alipay-account`（指定支付宝转账加款账户） | `funding.config` |
 | GET | `/admin/settings/public`（系统名称，登录页用） | 不用登录 |
-| GET/PUT/POST | `/admin/settings/site`（系统名称）、`/admin/settings/notify`（回调域名）、`/admin/settings/order`（重复充值拦截分钟数，0 表示不拦截）、`/admin/settings/storage`、`/admin/settings/storage/test`、`/admin/settings/sms`、`/admin/settings/sms/test`（阿里云短信）；`/admin/alipay-accounts`、`/{id}`、`/{id}/status`、`/{id}/test`、`POST /admin/alipay-accounts/qr-code`（上传收款码）（支付宝转账加款账户） | `setting.manage` |
+| GET/PUT/POST | `/admin/settings/site`（系统名称）、`/admin/settings/notify`（回调域名）、`/admin/settings/order`（重复充值拦截、订单超时、售后期限）、`/admin/settings/storage`、`/admin/settings/storage/test`、`/admin/settings/sms`、`/admin/settings/sms/test`（阿里云短信）；`/admin/alipay-accounts`、`/{id}`、`/{id}/status`、`/{id}/test`、`POST /admin/alipay-accounts/qr-code`（上传收款码）（支付宝转账加款账户） | `setting.manage` |
 | GET | `/admin/segments/lookup` | `risk.view` |
 | GET | `/admin/risk/blacklist`、`/admin/risk/maintenances`、`/admin/risk/maintenances/options` | `risk.view` |
 | POST/DELETE | `/admin/risk/blacklist`、`/admin/risk/blacklist/{id}`、`/admin/risk/maintenances`、`/{id}/finish` | `risk.manage` |
@@ -178,17 +178,22 @@ npm run build        # 产物在 merchant-web/dist，部署在 /merchant/ 路径
 | GET | `/admin/orders`（`cancel=1` 只看申请过撤单的，撤单订单页）、`/filter-options`、`/export`、`/{id}`；`/admin/dashboard`（首页汇总，含销售额和利润）、`/admin/dashboard/order-todos`（异常订单数、等待处理订单数）、`/admin/dashboard/stats`（经营统计，按日期范围汇总省份统计、省份商品统计）；`/admin/product-stats/provinces`、`/province-products`（省份统计、省份商品统计，含成功金额和利润） | `order.view` |
 | GET/POST | `/admin/orders/{id}/query`、`/{id}/success`、`/{id}/fail`、`/{id}/notify`（手动回调，选成功 / 失败，订单按选的结果改；成功改失败还要 `order.reverse`）、`/batch-notify`（批量手动回调）、`/{id}/resupply-options`、`/{id}/resupply`（手动补单，等待处理订单的重新提交也走这个）、`/resubmit-options`（重新提交可选的全部启用中的供应商商品）、`/batch-resupply`（批量重新提交等待处理订单，同一个供应商商品、同一面值）、`/{id}/cancel`（撤单，不受商品分类撤单开关限制） | `order.manage` |
 | POST | `/admin/orders/{id}/reverse` | `order.reverse` |
+| GET | `/admin/after-sales`、`/filter-options`、`/{id}`；`/admin/after-sale-categories`；`/admin/dashboard/after-sale-todos`（待处理售后数） | `after_sale.view` |
+| POST | `/admin/after-sales/{id}/reply`、`/{id}/note`（内部备注）、`/{id}/close`；`/admin/after-sales/images`（传图） | `after_sale.manage` |
+| POST | `/admin/after-sales/{id}/refund`（售后退款，立即入账） | `after_sale.refund` |
+| POST/PUT/DELETE | `/admin/after-sale-categories`、`/{id}`；`DELETE` 是软删除 | `after_sale.category` |
 | GET/POST | `/open/v1/recharge`、`/order`、`/cancel`（撤单）、`/balance`、`/products` | 商户签名，见 [docs/api.md](docs/api.md) |
 | GET/POST | `/notify/supplier/{供应商编码}` | 供应商回调，由驱动验签 |
 | GET | `/admin/merchants/{id}/users` | `merchant.view` |
 | POST/DELETE | `/admin/merchants/{id}/users`、`/{id}/users/{userId}/status`、`/{id}/users/{userId}/password`、`/{id}/users/{userId}/unbind-mobile`；`DELETE /admin/merchants/{id}/users/{userId}`（软删除） | `merchant.manage` |
 | POST | `/merchant/auth/login`、`/merchant/auth/login/sms-code`、`/merchant/auth/login/verify`（开启了登录短信验证时第二步验证短信） | 公开（商户后台） |
 | GET/PUT/POST | `/merchant/auth/me`、`/merchant/auth/password`、`/merchant/auth/mobile/code`、`PUT /merchant/auth/mobile`（绑定 / 修改手机，要登录密码 + 验证码）、`PUT /merchant/auth/sms-login`（开关登录短信验证，要登录密码）、`PUT /merchant/account/balance-alert`（余额提醒阈值） | 商户登录 |
-| GET | `/merchant/dashboard`、`/orders`、`/order-filter-options`、`/orders/{id}`、`/balance-logs`、`/products`（可下单商品和近 7 天统计、号码限制、待生效调价）、`/products/price-trend`（价格走势）、`/account`、`/statements`、`/statements/{日期}`（对账单和加款 / 下单明细）、`/announcements`、`/announcements/unread`；`POST /announcements/{id}/read`（记已读） | 商户登录，只能看自己的数据 |
+| GET | `/merchant/dashboard`、`/orders`、`/order-filter-options`、`/orders/{id}`、`/balance-logs`、`/products`（可下单商品和近 7 天统计、号码限制、待生效调价）、`/products/price-trend`（价格走势）、`/account`、`/statements`、`/statements/{日期}`（对账单和加款 / 售后退款 / 下单明细）、`/announcements`、`/announcements/unread`；`POST /announcements/{id}/read`（记已读） | 商户登录，只能看自己的数据 |
 | PUT/POST | `/merchant/account/ip-whitelist`、`/merchant/account/reset-secret`（平台启用短信时还要验证码，`POST /merchant/account/reset-secret/code` 发到绑定手机） | 商户登录，要再输一次登录密码 |
 | — | 平台启用短信后，没绑定手机的商户账号只能调 `/merchant/auth/me`、`/password`、`/mobile/code`、`/mobile`，其他商户后台接口 403，必须先绑定手机 | — |
 | GET/POST | `/merchant/exports`（导出订单记录 / 资金流水，异步生成 CSV，保留 7 天）、`/merchant/exports/{id}/download` | 商户登录，只能看、下载自己的 |
 | POST | `/merchant/batch-orders/preview`（预览）、`/merchant/batch-orders`（提交） | 商户登录，商户停用时不能下单 |
+| GET/POST | `/merchant/after-sale-categories`；`/merchant/after-sale-images`（传图）；`/merchant/after-sales`（列表 / 发起）、`/unread-count`、`/{id}`、`/{id}/messages`（补充说明）、`/{id}/read`、`/{id}/close` | 商户登录，只能对自己的成功订单发起、看自己的 |
 | POST | `/merchant/orders/{id}/cancel`（撤单，商品分类开了撤单才能撤） | 商户登录，只能撤自己的 |
 | GET/POST/PUT/DELETE | `/merchant/payer-accounts`、`/{id}`；`/merchant/receiving-accounts`；`/merchant/funding-vouchers`（上传凭证）；`/merchant/funding-requests`、`/{id}`；`/merchant/online-payments/options`、`/merchant/online-payments`（提交支付宝订单号和金额）、`/{id}`、`/{id}/check`（重新查询）、`/{id}/cancel`（支付宝转账加款） | 商户登录，只能看、改自己的 |
 
@@ -200,6 +205,7 @@ npm run build        # 产物在 merchant-web/dist，部署在 /merchant/ 路径
 - 确认容器里有 `crontab-dispatcher`、`async-queue`（默认 2 个）、`async-queue-notify` 这几个进程，否则定时任务和异步队列不执行
 - 平台启用了短信时管理员登录要短信验证码，没有手机号的管理员登不上：上线前先在「管理员账号」里给每个管理员补上手机号，或用 `admin:set-mobile` 设置
 - 新增了权限 `announcement.manage`（商户公告），部署后执行 `admin:sync-permissions` 超级管理员才有；其他角色要在「角色权限」里勾上
+- 售后（2026-12-03）：迁移给 `orders` 加列，放低峰执行；部署后执行 `admin:sync-permissions`，给其他角色勾上售后权限，再到「售后分类」建分类（没有启用的分类商户不能发起售后）
 - 部署后执行 `admin:sync-permissions`；这次加了登录态的 aud 校验，已登录的管理员需要重新登录一次
 
 ## 清理订单和商品（上线前清测试数据）
@@ -209,8 +215,8 @@ docker exec -it pb php bin/hyperf.php data:clean-orders-products --dry-run   # �
 docker exec -it pb php bin/hyperf.php data:clean-orders-products             # 要输入数据库名确认；--force 跳过确认
 ```
 
-- **删除**：订单、供应商提交记录、通知商户记录、商品每日统计、商户每日对账单；平台商品、绑定、默认售价、商品分类、商户开通的商品和价格、供应商商品（含运营商、省份）；**所有资金流水**，并把**所有商户余额归零**。已入账的加款申请保留，只去掉和流水的关联。
-- **保留**：供应商、商户和后台账号、管理员和权限、号段、黑名单、通道维护、收款配置、付款账号、加款申请、系统配置、操作日志。
+- **删除**：订单、供应商提交记录、通知商户记录、售后单和消息、商品每日统计、商户每日对账单；平台商品、绑定、默认售价、商品分类、商户开通的商品和价格、供应商商品（含运营商、省份）；**所有资金流水**，并把**所有商户余额归零**。已入账的加款申请保留，只去掉和流水的关联。
+- **保留**：供应商、商户和后台账号、管理员和权限、号段、黑名单、通道维护、收款配置、付款账号、加款申请、售后分类、系统配置、操作日志。
 - 不可恢复：先备份数据库，并在没有下单流量时执行（最好先停掉商户的下单）。全部在一个事务里删，出错整体回滚；删完自动清掉选路和商户价格缓存。逻辑见 `App\Service\Maintenance\DataCleanupService`。
 
 ## 容量与调优

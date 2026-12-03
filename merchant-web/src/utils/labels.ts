@@ -52,6 +52,14 @@ export const balanceTypeLabels: LabelMap = {
   deduct: { label: '扣款', type: 'warning' },
   order_pay: { label: '下单扣款' },
   order_refund: { label: '失败退款', type: 'success' },
+  aftersale_refund: { label: '售后退款', type: 'success' },
+}
+
+/** 售后单状态（商户视角） */
+export const afterSaleStatusLabels: LabelMap = {
+  pending: { label: '处理中', type: 'warning' },
+  replied: { label: '平台已回复', type: 'primary' },
+  closed: { label: '已关闭', type: 'info' },
 }
 
 /** 加款申请、付款账号的审核状态 */

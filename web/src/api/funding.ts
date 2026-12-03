@@ -231,6 +231,8 @@ export interface OrderSetting {
   duplicate_window_minutes: number
   /** 下单后这么多分钟还没结果：已提交的转超时，没提交出去的转异常 */
   timeout_minutes: number
+  /** 订单完成后这么多天内可以发起售后，0 表示不限 */
+  after_sale_days: number
 }
 
 export const settingApi = {

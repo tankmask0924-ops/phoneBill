@@ -26,8 +26,12 @@ export interface Order {
   face_value: number
   sale_price: string
   cost_price: string | null
-  /** 利润 = 扣款 - 成本，成功时写入；失败（含冲正）为空 */
+  /** 利润 = 扣款 - 成本 - 售后退款，成功时写入；失败（含冲正）为空 */
   profit: string | null
+  /** 累计售后退款，没退过是 0.00 */
+  after_sale_refund: string
+  /** 还没退给商户的扣款：置失败、冲正退这么多，失败改回成功扣这么多 */
+  refundable_amount: string
   supplier_id: number | null
   supplier_name: string | null
   supplier_product_id: number | null
@@ -71,7 +75,10 @@ export interface OrderSummary {
   success_rate: string | null
   amount: string
   cost: string
+  /** 已减去售后退款 */
   profit: string
+  /** 成功订单的售后退款合计 */
+  after_sale_refund: string
   /** 秒 */
   avg_duration: number | null
 }

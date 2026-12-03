@@ -42,6 +42,7 @@ class BalanceLogAdminService extends AbstractService
         MerchantBalanceLog::TYPE_DEDUCT => '扣款',
         MerchantBalanceLog::TYPE_ORDER_PAY => '下单扣款',
         MerchantBalanceLog::TYPE_ORDER_REFUND => '失败退款',
+        MerchantBalanceLog::TYPE_AFTER_SALE_REFUND => '售后退款',
     ];
 
     #[Inject]

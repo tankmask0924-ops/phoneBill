@@ -40,6 +40,17 @@ class MerchantUserDao extends AbstractDao
     }
 
     /**
+     * 账号名，含已删除的。
+     *
+     * @param list<int> $ids
+     * @return array<int, string>
+     */
+    public function usernamesWithTrashed(array $ids): array
+    {
+        return $ids === [] ? [] : MerchantUser::withTrashed()->whereIn('id', $ids)->pluck('username', 'id')->all();
+    }
+
+    /**
      * 软删除商户名下的全部账号（删除商户时调用）。
      *
      * @return int 删了几个

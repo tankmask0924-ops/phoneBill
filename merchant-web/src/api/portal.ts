@@ -45,6 +45,10 @@ export interface Order {
   finished_at: string | null
   /** 耗时（秒）：下单到出结果，还没出结果时为 null */
   duration: number | null
+  /** 未关闭的售后单，没有为 null */
+  after_sale_id: number | null
+  /** 累计售后退款，没退过是 0.00 */
+  after_sale_refund: string
 }
 
 /** 当前筛选条件下全部订单（不只这一页）的汇总；成功、失败按你看到的状态算 */
@@ -308,6 +312,9 @@ export interface Statement {
   /** 加款金额：当日加款合计 */
   recharge_amount: string
   recharge_count: number
+  /** 售后退款金额：当日售后退款合计，消耗金额不减退款 */
+  refund_amount: string
+  refund_count: number
   order_count: number
   success_count: number
   failed_count: number
@@ -330,11 +337,86 @@ export interface StatementDetail extends Statement {
   }[]
   /** 当日加款明细 */
   recharges: { id: number; amount: string; balance_after: string; remark: string | null; created_at: string }[]
+  /** 当日售后退款明细 */
+  refunds: {
+    id: number
+    amount: string
+    balance_after: string
+    order_no: string | null
+    merchant_order_no: string | null
+    mobile: string | null
+    remark: string | null
+    created_at: string
+  }[]
 }
 
 export const statementApi = {
   list: (params: Query) => http.get<Paged<Statement>>('/merchant/statements', params),
   detail: (date: string) => http.get<StatementDetail>(`/merchant/statements/${date}`),
+}
+
+/** 售后：App\Controller\Merchant\AfterSaleController */
+export interface AfterSale {
+  id: number
+  order_id: number
+  order_no: string
+  merchant_order_no: string
+  mobile: string
+  product_name: string
+  face_value: number
+  category_id: number
+  category_name: string
+  /** pending 等平台处理 / replied 平台已回复 / closed 已关闭 */
+  status: string
+  /** 平台回复、退款、关闭后还没看 */
+  unread: boolean
+  last_message_id: number | null
+  last_message_at: string | null
+  /** merchant / admin，没关闭为 null */
+  closed_by_type: string | null
+  closed_at: string | null
+  created_at: string | null
+}
+
+export interface AfterSaleMessage {
+  id: number
+  /** merchant 商户消息 / admin 平台回复 / refund 退款 / close 关闭 */
+  type: 'merchant' | 'admin' | 'refund' | 'close'
+  sender_type: 'merchant' | 'admin'
+  content: string | null
+  image_count: number
+  /** 临时链接，10 分钟有效；取不到时是空的 */
+  image_urls: string[]
+  /** 退款金额，只有 refund 有 */
+  amount: string | null
+  created_at: string | null
+}
+
+export interface AfterSaleDetail extends AfterSale {
+  /** 订单被归档后为 null */
+  order: Order | null
+  messages: AfterSaleMessage[]
+}
+
+export const afterSaleApi = {
+  /** 能选的分类 */
+  categories: () => http.get<{ id: number; name: string; tip: string | null }[]>('/merchant/after-sale-categories'),
+  uploadImage: (file: File) => {
+    const data = new FormData()
+    data.append('file', file)
+    return http.post<{ key: string; url: string }>('/merchant/after-sale-images', data)
+  },
+  list: (params: Query) => http.get<Paged<AfterSale>>('/merchant/after-sales', params),
+  /** 未读数，后台轮询用，出错不弹提示 */
+  unreadCount: () => http.get<{ count: number }>('/merchant/after-sales/unread-count', undefined, { silent: true }),
+  detail: (id: number) => http.get<AfterSaleDetail>(`/merchant/after-sales/${id}`),
+  /** created 为 false 表示这笔订单已经有未关闭的售后单，返回的就是那张 */
+  create: (data: { order_id: number; category_id: number; content: string; images: string[] }) =>
+    http.post<AfterSaleDetail & { created: boolean }>('/merchant/after-sales', data),
+  reply: (id: number, data: { content: string; images: string[] }) => http.post<AfterSaleDetail>(`/merchant/after-sales/${id}/messages`, data),
+  /** lastMessageId：页面上看到的最后一条消息，之后又有新消息就不清未读；返回剩余未读数 */
+  markRead: (id: number, lastMessageId: number) => http.post<{ count: number }>(`/merchant/after-sales/${id}/read`, { last_message_id: lastMessageId }),
+  close: (id: number) => http.post<AfterSaleDetail>(`/merchant/after-sales/${id}/close`),
 }
 
 export interface UpcomingPrice {

@@ -12,6 +12,8 @@ declare(strict_types=1);
 
 namespace HyperfTest\Cases\Admin;
 
+use App\Model\AfterSale;
+use App\Model\AfterSaleMessage;
 use App\Model\AnnouncementRead;
 use App\Model\ChannelMaintenance;
 use App\Model\Merchant;
@@ -77,6 +79,8 @@ trait CreatesCatalog
         OrderNotifyLog::whereIn('order_id', $orderIds)->delete();
         OrderCancel::whereIn('order_id', $orderIds)->delete();
         Order::destroy($orderIds);
+        AfterSaleMessage::whereIn('after_sale_id', AfterSale::whereIn('merchant_id', $this->merchantIds)->pluck('id')->all())->delete();
+        AfterSale::whereIn('merchant_id', $this->merchantIds)->delete();
         $merchantProductIds = MerchantProduct::whereIn('merchant_id', $this->merchantIds)
             ->orWhereIn('product_id', $this->productIds)
             ->pluck('id')->all();

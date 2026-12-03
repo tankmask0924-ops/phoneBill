@@ -187,12 +187,12 @@ class OrderAdminService extends AbstractService
         $rows = $this->formatMany($builder->orderByDesc('id')->get()->all());
 
         $statusLabels = ['pending' => '充值中', 'processing' => '充值中', 'abnormal' => '异常', 'timeout' => '超时', 'held' => '等待处理', 'success' => '成功', 'failed' => '失败'];
-        $lines = [['平台订单号', '商户订单号', '来源', '批次号', '商户', '商品', '手机号', '运营商', '省份', '市', '面值', '扣款金额', '成本', '利润', '供应商', '状态', '失败原因', '下单时间', '完成时间', '耗时（秒）']];
+        $lines = [['平台订单号', '商户订单号', '来源', '批次号', '商户', '商品', '手机号', '运营商', '省份', '市', '面值', '扣款金额', '成本', '利润', '售后退款', '供应商', '状态', '失败原因', '下单时间', '完成时间', '耗时（秒）']];
         foreach ($rows as $r) {
             $lines[] = [
                 $r['order_no'] . "\t", $r['merchant_order_no'] . "\t", Order::sourceLabel($r['source']), $r['batch_no'] === null ? '' : $r['batch_no'] . "\t", $r['merchant_name'], $r['product_name'], $r['mobile'] . "\t",
                 Operator::tryFrom($r['operator'])?->label() ?? $r['operator'], $r['province'], $r['city'] ?? '', $r['face_value'], $r['sale_price'],
-                $r['cost_price'] ?? '', $r['profit'] ?? '', $r['supplier_name'] ?? '', ($statusLabels[$r['status']] ?? $r['status']) . ($r['abnormal'] && $r['status'] !== Order::STATUS_ABNORMAL ? '（异常）' : ''), $r['fail_reason'] ?? '',
+                $r['cost_price'] ?? '', $r['profit'] ?? '', bccomp($r['after_sale_refund'], '0', 2) > 0 ? $r['after_sale_refund'] : '', $r['supplier_name'] ?? '', ($statusLabels[$r['status']] ?? $r['status']) . ($r['abnormal'] && $r['status'] !== Order::STATUS_ABNORMAL ? '（异常）' : ''), $r['fail_reason'] ?? '',
                 $r['created_at'], $r['finished_at'] ?? '', $r['duration'] ?? '',
             ];
         }
@@ -341,7 +341,7 @@ class OrderAdminService extends AbstractService
         if (! $this->processService->confirmFailed($order, $remark)) {
             throw new HttpException(422, '订单状态已经变化，请刷新后再操作');
         }
-        $this->operationLogDao->record($operator->id, self::MODULE, 'confirm_order_failed', 'order', $order->id, ['status' => $order->status], ['status' => Order::STATUS_FAILED, 'refund' => $order->sale_price, 'remark' => $remark], $ip);
+        $this->operationLogDao->record($operator->id, self::MODULE, 'confirm_order_failed', 'order', $order->id, ['status' => $order->status], ['status' => Order::STATUS_FAILED, 'refund' => $this->findOrFail($order->id)->refundableAmount(), 'remark' => $remark], $ip);
 
         return $this->detail($order->id);
     }
@@ -360,7 +360,7 @@ class OrderAdminService extends AbstractService
         if (! $this->processService->reverse($order, $remark)) {
             throw new HttpException(422, '订单状态已经变化，请刷新后再操作');
         }
-        $this->operationLogDao->record($operator->id, self::MODULE, 'reverse_order', 'order', $order->id, ['status' => $order->status], ['status' => Order::STATUS_FAILED, 'refund' => $order->sale_price, 'remark' => $remark], $ip);
+        $this->operationLogDao->record($operator->id, self::MODULE, 'reverse_order', 'order', $order->id, ['status' => $order->status], ['status' => Order::STATUS_FAILED, 'refund' => $this->findOrFail($order->id)->refundableAmount(), 'remark' => $remark], $ip);
 
         return $this->detail($order->id);
     }
@@ -571,7 +571,7 @@ class OrderAdminService extends AbstractService
     /**
      * 当前筛选条件下全部订单（不只是这一页）的汇总：成功率 = 成功 /（成功 + 失败），成本、利润、扣款合计和平均耗时只算成功的订单。
      *
-     * @return array{order_count: int, success_count: int, failed_count: int, processing_count: int, abnormal_count: int, timeout_count: int, held_count: int, success_rate: null|string, amount: string, cost: string, profit: string, avg_duration: null|int}
+     * @return array{order_count: int, success_count: int, failed_count: int, processing_count: int, abnormal_count: int, timeout_count: int, held_count: int, success_rate: null|string, amount: string, cost: string, profit: string, after_sale_refund: string, avg_duration: null|int}
      */
     private function summary(Builder $builder): array
     {
@@ -585,6 +585,7 @@ class OrderAdminService extends AbstractService
             coalesce(sum(case when status = 'success' then sale_price end), 0) as amount,
             coalesce(sum(case when status = 'success' then cost_price end), 0) as cost,
             coalesce(sum(case when status = 'success' then profit end), 0) as profit,
+            coalesce(sum(case when status = 'success' then after_sale_refund end), 0) as after_sale_refund,
             avg(case when status = 'success' and finished_at is not null then timestampdiff(second, created_at, finished_at) end) as avg_duration"
         )->toBase()->first();
         $orders = (int) $row->order_count;
@@ -604,6 +605,7 @@ class OrderAdminService extends AbstractService
             'amount' => bcadd((string) $row->amount, '0', 2),
             'cost' => bcadd((string) $row->cost, '0', 2),
             'profit' => bcadd((string) $row->profit, '0', 2),
+            'after_sale_refund' => bcadd((string) $row->after_sale_refund, '0', 2),
             'avg_duration' => $row->avg_duration === null ? null : (int) round((float) $row->avg_duration),
         ];
     }
@@ -642,13 +644,14 @@ class OrderAdminService extends AbstractService
             'manual_notified_at' => date('Y-m-d H:i:s'),
             'notify_status' => Order::NOTIFY_PENDING,
         ]);
-        $round = (int) $this->findOrFail($order->id)->notify_round;
+        $settled = $this->findOrFail($order->id);
+        $round = (int) $settled->notify_round;
         $this->dispatcher->notify($order->id, 1, 0, $round);
 
         $money = match (true) {
             $order->status === $to => [],
-            $to === Order::STATUS_FAILED => ['refund' => $order->sale_price],
-            $order->status === Order::STATUS_FAILED => ['charge' => $order->sale_price],
+            $to === Order::STATUS_FAILED => ['refund' => $settled->refundableAmount()],
+            $order->status === Order::STATUS_FAILED => ['charge' => $settled->refundableAmount()],
             default => [],
         };
         $this->operationLogDao->record($operator->id, self::MODULE, 'manual_notify_order', 'order', $order->id, ['status' => $order->status], [
@@ -790,8 +793,12 @@ class OrderAdminService extends AbstractService
             'face_value' => $o->face_value,
             'sale_price' => $o->sale_price,
             'cost_price' => $o->cost_price,
-            // 利润 = 扣款 - 成本，成功时写入；失败（含冲正）为空
+            // 利润 = 扣款 - 成本 - 售后退款，成功时写入；失败（含冲正）为空
             'profit' => $o->profit,
+            // 累计售后退款
+            'after_sale_refund' => $o->after_sale_refund,
+            // 改失败（冲正、置失败、手动回调失败）时会退给商户的金额：扣款 - 售后退款
+            'refundable_amount' => $o->refundableAmount(),
             'supplier_id' => $o->supplier_id,
             'supplier_name' => $o->supplier_id ? ($suppliers[$o->supplier_id] ?? null) : null,
             'supplier_product_id' => $o->supplier_product_id,

@@ -65,6 +65,7 @@ class MerchantExportService extends AbstractService
         MerchantBalanceLog::TYPE_DEDUCT => '扣款',
         MerchantBalanceLog::TYPE_ORDER_PAY => '下单扣款',
         MerchantBalanceLog::TYPE_ORDER_REFUND => '失败退款',
+        MerchantBalanceLog::TYPE_AFTER_SALE_REFUND => '售后退款',
     ];
 
     #[Inject]
@@ -261,7 +262,7 @@ class MerchantExportService extends AbstractService
             fwrite($out, "\xEF\xBB\xBF");
             $rows = 0;
             if ($export->type === MerchantExport::TYPE_ORDERS) {
-                $this->putRow($out, ['平台订单号', '商户订单号', '来源', '批次号', '商品', '手机号', '运营商', '省份', '面值', '扣款金额', '状态', '失败原因', '下单时间', '完成时间', '耗时（秒）']);
+                $this->putRow($out, ['平台订单号', '商户订单号', '来源', '批次号', '商品', '手机号', '运营商', '省份', '面值', '扣款金额', '售后退款', '状态', '失败原因', '下单时间', '完成时间', '耗时（秒）']);
                 $builder->chunkByIdDesc(self::CHUNK, function (Collection $orders) use ($out, &$rows) {
                     $presented = $this->portalService->presentOrders($orders->all());
                     foreach ($presented as $o) {
@@ -296,7 +297,7 @@ class MerchantExportService extends AbstractService
     {
         return [
             self::text($o['order_no']), self::text($o['merchant_order_no']), Order::sourceLabel($o['source']), self::text($o['batch_no']), $o['product_name'], self::text($o['mobile']),
-            Operator::tryFrom($o['operator'])?->label() ?? $o['operator'], $o['province'], $o['face_value'], $o['amount'],
+            Operator::tryFrom($o['operator'])?->label() ?? $o['operator'], $o['province'], $o['face_value'], $o['amount'], bccomp((string) $o['after_sale_refund'], '0', 2) > 0 ? $o['after_sale_refund'] : '',
             self::ORDER_STATUS_LABELS[$o['status']] ?? $o['status'], $o['fail_reason'] ?? '',
             $o['created_at'] ?? '', $o['finished_at'] ?? '', $o['duration'] ?? '',
         ];

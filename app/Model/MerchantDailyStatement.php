@@ -24,6 +24,8 @@ namespace App\Model;
  * @property int $failed_count
  * @property string $recharge_amount 加款金额：当日加款合计
  * @property int $recharge_count
+ * @property string $refund_amount 售后退款金额：当日入账的售后退款合计
+ * @property int $refund_count
  * @property list<array<string, mixed>> $product_details
  * @property string $generated_at
  */
@@ -42,6 +44,8 @@ class MerchantDailyStatement extends Model
         'failed_count',
         'recharge_amount',
         'recharge_count',
+        'refund_amount',
+        'refund_count',
         'product_details',
         'generated_at',
     ];
@@ -52,6 +56,7 @@ class MerchantDailyStatement extends Model
         'success_count' => 'integer',
         'failed_count' => 'integer',
         'recharge_count' => 'integer',
+        'refund_count' => 'integer',
         'product_details' => 'array',
     ];
 }

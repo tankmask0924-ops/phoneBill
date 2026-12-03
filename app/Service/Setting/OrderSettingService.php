@@ -25,6 +25,8 @@ class OrderSettingService extends AbstractService
 {
     public const KEY = 'order';
 
+    private const DEFAULT_AFTER_SALE_DAYS = 30;
+
     #[Inject]
     protected SettingService $settingService;
 
@@ -51,6 +53,16 @@ class OrderSettingService extends AbstractService
         $minutes = $this->values()['timeout_minutes'] ?? null;
 
         return is_int($minutes) ? $minutes : (int) $this->config->get('order.abnormal_after_minutes', 120);
+    }
+
+    /**
+     * 售后期限（天）：订单完成超过这么久就不能再发起售后，0 表示不限。
+     */
+    public function afterSaleDays(): int
+    {
+        $days = $this->values()['after_sale_days'] ?? null;
+
+        return is_int($days) ? $days : self::DEFAULT_AFTER_SALE_DAYS;
     }
 
     /**

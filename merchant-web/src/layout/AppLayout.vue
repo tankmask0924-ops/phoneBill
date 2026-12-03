@@ -46,7 +46,10 @@ const collapsed = ref(false)
           </el-sub-menu>
           <el-menu-item v-else :index="item.path">
             <el-icon v-if="item.icon"><component :is="item.icon" /></el-icon>
-            <template #title>{{ item.title }}</template>
+            <template #title>
+              {{ item.title }}
+              <el-badge v-if="item.badge" :value="item.badge" :max="99" class="menu-badge" />
+            </template>
           </el-menu-item>
         </template>
       </el-menu>
@@ -104,6 +107,15 @@ const collapsed = ref(false)
 
 .menu {
   border-right: none;
+}
+
+.menu-badge {
+  margin-left: 8px;
+  line-height: 1;
+}
+
+.menu-badge :deep(.el-badge__content) {
+  border: none;
 }
 
 .header {

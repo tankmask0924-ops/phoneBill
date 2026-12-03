@@ -229,13 +229,18 @@ class MerchantBatchOrderTest extends HttpTestCase
             // 后台没设置过：用环境变量的默认值
             $default = (int) make(ConfigInterface::class)->get('order.duplicate_window_minutes');
             $timeout = (int) make(ConfigInterface::class)->get('order.abnormal_after_minutes');
-            $this->assertSame(['duplicate_window_minutes' => $default, 'timeout_minutes' => $timeout], $this->body($this->jsonRequest('GET', '/admin/settings/order', $admin)));
+            $afterSaleDays = make(OrderSettingService::class)->afterSaleDays();
+            $this->assertSame(['duplicate_window_minutes' => $default, 'timeout_minutes' => $timeout, 'after_sale_days' => $afterSaleDays], $this->body($this->jsonRequest('GET', '/admin/settings/order', $admin)));
             foreach ([-1, 1441, 'x', 1.5, null] as $bad) {
                 $this->assertSame(422, $this->jsonRequest('PUT', '/admin/settings/order', $admin, ['duplicate_window_minutes' => $bad])->getStatusCode(), var_export($bad, true));
             }
 
+            foreach ([-1, 366, 'x', 1.5, null] as $bad) {
+                $this->assertSame(422, $this->jsonRequest('PUT', '/admin/settings/order', $admin, ['after_sale_days' => $bad])->getStatusCode(), var_export($bad, true));
+            }
+
             // 设成 0：不拦截，同号码同面值连着下两单都成功
-            $this->assertSame(['duplicate_window_minutes' => 0, 'timeout_minutes' => $timeout], $this->body($this->jsonRequest('PUT', '/admin/settings/order', $admin, ['duplicate_window_minutes' => 0])), '只改传了的项');
+            $this->assertSame(['duplicate_window_minutes' => 0, 'timeout_minutes' => $timeout, 'after_sale_days' => $afterSaleDays], $this->body($this->jsonRequest('PUT', '/admin/settings/order', $admin, ['duplicate_window_minutes' => 0])), '只改传了的项');
             $this->assertTrue($submit()['ok']);
             $this->assertTrue($preview()['ok'], '预览也不再标出来');
             $this->assertTrue($submit()['ok']);

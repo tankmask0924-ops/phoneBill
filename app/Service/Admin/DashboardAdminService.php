@@ -12,6 +12,7 @@ declare(strict_types=1);
 
 namespace App\Service\Admin;
 
+use App\Dao\AfterSaleDao;
 use App\Dao\MerchantDao;
 use App\Dao\MerchantFundingRequestDao;
 use App\Dao\MerchantPayerAccountDao;
@@ -46,6 +47,9 @@ class DashboardAdminService extends AbstractService
 
     #[Inject]
     protected OrderDao $orderDao;
+
+    #[Inject]
+    protected AfterSaleDao $afterSaleDao;
 
     #[Inject]
     protected MerchantDao $merchantDao;
@@ -92,6 +96,16 @@ class DashboardAdminService extends AbstractService
             'abnormal_orders' => $this->orderDao->newQuery()->where('status', Order::STATUS_ABNORMAL)->count(),
             'held_orders' => $this->orderDao->newQuery()->where('status', Order::STATUS_HELD)->count(),
         ];
+    }
+
+    /**
+     * 待处理的售后单数，实时查。
+     *
+     * @return array{pending_after_sales: int}
+     */
+    public function afterSaleTodos(): array
+    {
+        return ['pending_after_sales' => $this->afterSaleDao->pendingCount()];
     }
 
     /**

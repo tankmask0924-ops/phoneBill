@@ -33,7 +33,8 @@ use Carbon\Carbon;
  * @property int $face_value
  * @property string $sale_price
  * @property null|string $cost_price
- * @property null|string $profit 利润 = 扣款 - 成本，成功时写入，失败（含冲正）为空
+ * @property null|string $profit 利润 = 扣款 - 成本 - 售后退款，成功时写入，失败（含冲正）为空
+ * @property string $after_sale_refund 累计售后退款金额，只增不减（管理员在售后单里退，订单仍是成功）
  * @property null|int $supplier_id
  * @property null|int $supplier_product_id
  * @property string $status
@@ -127,6 +128,7 @@ class Order extends Model
         'sale_price',
         'cost_price',
         'profit',
+        'after_sale_refund',
         'supplier_id',
         'supplier_product_id',
         'status',
@@ -165,6 +167,14 @@ class Order extends Model
             self::SOURCE_BATCH => '批量下单',
             default => (string) $source,
         };
+    }
+
+    /**
+     * 还没退给商户的扣款：扣款 - 售后退款。订单改失败（含冲正）只退这么多，失败改回成功也只重新扣这么多。
+     */
+    public function refundableAmount(): string
+    {
+        return bcsub($this->sale_price, (string) ($this->after_sale_refund ?? '0'), 2);
     }
 
     public function isFinal(): bool

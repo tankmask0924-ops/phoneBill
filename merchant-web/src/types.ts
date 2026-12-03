@@ -5,6 +5,8 @@ export interface MenuItem {
   path: string
   title: string
   icon?: Component
+  /** 红色角标数字，0 或不填不显示 */
+  badge?: number
   children?: MenuItem[]
 }
 

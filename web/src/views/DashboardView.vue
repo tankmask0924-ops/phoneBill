@@ -17,6 +17,8 @@ const canViewStats = computed(() => permission.can('order.view'))
 const canViewTodos = computed(() => permission.can('funding.view'))
 /** 异常订单数，要 order.view */
 const canViewOrderTodos = canViewStats
+/** 待处理售后，要 after_sale.view */
+const canViewAfterSales = computed(() => permission.can('after_sale.view'))
 const router = useRouter()
 const data = ref<AdminDashboard | null>(null)
 /** 跟菜单角标、右下角提醒共用一份 */
@@ -42,6 +44,10 @@ async function loadTodos() {
   await todoStore.refresh()
 }
 
+async function loadAfterSaleTodos() {
+  await todoStore.refreshAfterSales()
+}
+
 async function loadOrderTodos() {
   await todoStore.refreshOrders()
 }
@@ -56,6 +62,9 @@ onMounted(async () => {
   if (canViewTodos.value) {
     loadTodos()
   }
+  if (canViewAfterSales.value) {
+    loadAfterSaleTodos()
+  }
   if (canViewStats.value) {
     load()
     loadOrderTodos()
@@ -64,7 +73,7 @@ onMounted(async () => {
 </script>
 
 <template>
-  <el-row v-if="canViewTodos || canViewOrderTodos" :gutter="16" class="todos">
+  <el-row v-if="canViewTodos || canViewOrderTodos || canViewAfterSales" :gutter="16" class="todos">
     <el-col v-if="canViewOrderTodos" :span="6">
       <el-card shadow="hover" class="todo" @click="router.push('/order/abnormal')">
         <el-statistic title="异常订单" :value="todoStore.abnormalCount" :value-style="todoStyle(todoStore.abnormalCount)">
@@ -90,6 +99,13 @@ onMounted(async () => {
       <el-card shadow="hover" class="todo" @click="openFunding('payers')">
         <el-statistic title="待审核付款账号" :value="todos?.pending_payer_accounts ?? 0" :value-style="todoStyle(todos?.pending_payer_accounts)">
           <template #suffix><span class="todo-link">去审核 ›</span></template>
+        </el-statistic>
+      </el-card>
+    </el-col>
+    <el-col v-if="canViewAfterSales" :span="6">
+      <el-card shadow="hover" class="todo" @click="router.push('/after-sale/list')">
+        <el-statistic title="待处理售后" :value="todoStore.afterSaleCount" :value-style="todoStyle(todoStore.afterSaleCount)">
+          <template #suffix><span class="todo-link">去处理 ›</span></template>
         </el-statistic>
       </el-card>
     </el-col>
@@ -141,9 +157,9 @@ onMounted(async () => {
       </el-col>
     </el-row>
     <div class="actions">
-      <el-button @click="load(); loadOrderTodos(); canViewTodos && loadTodos()">刷新</el-button>
+      <el-button @click="load(); loadOrderTodos(); canViewTodos && loadTodos(); canViewAfterSales && loadAfterSaleTodos()">刷新</el-button>
       <router-link to="/order/orders"><el-button type="primary" plain>查看订单</el-button></router-link>
-      <span class="tip">销售额、利润只算成功的订单；今日数据实时，累计 = 昨天及以前的整点统计 + 今日</span>
+      <span class="tip">销售额、利润只算成功的订单，利润已减去售后退款；今日数据实时，累计 = 昨天及以前的整点统计 + 今日</span>
     </div>
   </div>
 
@@ -163,7 +179,9 @@ onMounted(async () => {
 </template>
 
 <style scoped>
+/* 一行 4 个，多了换行 */
 .todos {
+  row-gap: 16px;
   margin-bottom: 16px;
 }
 

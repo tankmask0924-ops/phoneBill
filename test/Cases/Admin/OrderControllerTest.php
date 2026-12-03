@@ -149,6 +149,7 @@ class OrderControllerTest extends HttpTestCase
             'amount' => '199.00',
             'cost' => '196.00',
             'profit' => '2.80',
+            'after_sale_refund' => '0.00',
             'avg_duration' => 15,
         ], $list['summary']);
 

@@ -5,6 +5,7 @@ import { usePagedList } from '@/utils/paged'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { ArrowDown, DocumentCopy, Download } from '@element-plus/icons-vue'
 import { computed, onMounted, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import {
   downloadOrders,
   type NotifyResult,
@@ -40,8 +41,10 @@ const fixedStatus = computed(() => (props.abnormal ? 'abnormal' : props.held ? '
 /** 这几个页面不限下单时间：不管多久都要能看到 */
 const unlimitedDates = computed(() => !!fixedStatus.value || !!props.cancelled)
 
+const route = useRoute()
 const permission = usePermissionStore()
 const canManage = computed(() => permission.can('order.manage'))
+const canViewAfterSales = computed(() => permission.can('after_sale.view'))
 const canReverse = computed(() => permission.can('order.reverse'))
 
 type Filters = {
@@ -131,7 +134,7 @@ const detail = ref<OrderDetail | null>(null)
 const detailLoading = ref(false)
 const acting = ref(false)
 
-async function openDetail(row: Order) {
+async function openDetail(row: Pick<Order, 'id'>) {
   detailVisible.value = true
   detail.value = null
   detailLoading.value = true
@@ -232,6 +235,14 @@ async function query() {
   }).catch(() => undefined)
 }
 
+/** 改失败实际退多少：售后退过的不重复退 */
+function refundHint(): string {
+  const d = detail.value!
+  return Number(d.after_sale_refund) > 0
+    ? `退给商户 ${d.refundable_amount} 元（扣款 ${d.sale_price} 元，售后已退 ${d.after_sale_refund} 元）`
+    : `退给商户 ${d.sale_price} 元`
+}
+
 /** 人工处理单置成功 / 失败后服务端不通知商户，页面接着自动手动回调；冲正不会自动回调 */
 function notifyHint(autoNotify = false): string {
   if (!detail.value!.manual_only) {
@@ -276,7 +287,7 @@ async function confirmSuccess() {
 }
 
 async function confirmFailed() {
-  const remark = await askRemark('置为失败', `确认没有充值到账？订单将改为失败，退给商户 ${detail.value!.sale_price} 元，${notifyHint(true)}`)
+  const remark = await askRemark('置为失败', `确认没有充值到账？订单将改为失败，${refundHint()}，${notifyHint(true)}`)
   if (remark) {
     await confirmAndNotify('failed', remark)
   }
@@ -310,7 +321,7 @@ async function cancelOrder() {
 }
 
 async function reverse() {
-  const remark = await askRemark('冲正', `成功的订单将改为失败，退给商户 ${detail.value!.sale_price} 元，${notifyHint()}请填写冲正原因：`)
+  const remark = await askRemark('冲正', `成功的订单将改为失败，${refundHint()}，${notifyHint()}请填写冲正原因：`)
   if (remark) {
     await act(() => orderApi.reverse(detail.value!.id, remark), '已冲正并退款')
   }
@@ -347,6 +358,8 @@ const notifyEffects = computed(() => {
     if (count(['success'])) lines.push(`${count(['success'])} 笔成功的改为失败（冲正），退款给商户，需要冲正权限`)
   }
   const same = count([result])
+  const refunded = notifyOrders.value.filter((o) => Number(o.after_sale_refund) > 0).length
+  if (refunded) lines.push(`${refunded} 笔有过售后退款，只退 / 只扣剩下的部分，不会重复退款`)
   if (same) lines.push(`${same} 笔已经是${result === 'success' ? '成功' : '失败'}，只推送，不动余额`)
   lines.push('推送给商户后没收到 success 会按间隔重试；之后上游再来的结果只记录，不会再改订单和推给商户')
   return lines
@@ -641,6 +654,11 @@ async function refreshDetail() {
 onMounted(async () => {
   await permission.load()
   list.load()
+  // 售后单里点「查看订单」带 ?id= 进来：直接打开这笔订单的详情
+  const id = Number(route.query.id)
+  if (Number.isInteger(id) && id > 0) {
+    openDetail({ id })
+  }
   options.value = await orderApi.filterOptions()
 })
 </script>
@@ -785,7 +803,9 @@ onMounted(async () => {
       <div class="summary-item">
         <div class="summary-label">利润（元）</div>
         <div class="summary-value" :class="summary.profit.startsWith('-') ? 'loss' : 'gain'">{{ summary.profit }}</div>
-        <div class="summary-sub">成功订单的扣款 − 成本</div>
+        <div class="summary-sub">
+          成功订单的扣款 − 成本<template v-if="Number(summary.after_sale_refund) > 0"> − 售后退款 {{ summary.after_sale_refund }}</template>
+        </div>
       </div>
       <div class="summary-item">
         <div class="summary-label">平均耗时</div>
@@ -818,7 +838,10 @@ onMounted(async () => {
         </template>
       </el-table-column>
       <el-table-column label="面值 / 扣款" width="120" align="right">
-        <template #default="{ row }">{{ row.face_value }} / {{ row.sale_price }}</template>
+        <template #default="{ row }">
+          {{ row.face_value }} / {{ row.sale_price }}
+          <div v-if="Number(row.after_sale_refund) > 0" class="muted">售后已退 {{ row.after_sale_refund }}</div>
+        </template>
       </el-table-column>
       <el-table-column label="成本 / 利润" width="130" align="right">
         <template #default="{ row }">
@@ -888,6 +911,9 @@ onMounted(async () => {
           <el-button v-if="canManage && (detail.status === 'abnormal' || detail.status === 'timeout')" type="primary" plain @click="openResupply">手动补单</el-button>
           <el-button v-if="canManage && detail.status === 'held'" type="primary" @click="openResubmit([detail], true)">重新提交</el-button>
           <el-button v-if="canManage" type="primary" plain @click="openNotify([detail], true)">手动回调</el-button>
+          <router-link v-if="canViewAfterSales && detail.status === 'success'" :to="{ path: '/after-sale/list', query: { keyword: detail.order_no } }" class="after-sale-link">
+            <el-button>售后单</el-button>
+          </router-link>
         </div>
 
         <el-alert v-for="w in detail.warnings" :key="w" type="error" :closable="false" show-icon :title="w" class="warning" />
@@ -914,7 +940,10 @@ onMounted(async () => {
             {{ labelOf(operatorLabels, detail.operator) }} {{ detail.province }} {{ detail.city ?? '' }}
           </el-descriptions-item>
           <el-descriptions-item label="面值">{{ detail.face_value }} 元</el-descriptions-item>
-          <el-descriptions-item label="扣款">{{ detail.sale_price }} 元</el-descriptions-item>
+          <el-descriptions-item label="扣款">
+            {{ detail.sale_price }} 元
+            <span v-if="Number(detail.after_sale_refund) > 0" class="muted">（售后已退 {{ detail.after_sale_refund }}）</span>
+          </el-descriptions-item>
           <el-descriptions-item label="成本 / 利润">
             {{ detail.cost_price ?? '-' }} /
             <span :class="detail.profit && detail.profit.startsWith('-') ? 'loss' : 'gain'">{{ detail.profit ?? '-' }}</span>
@@ -1147,6 +1176,10 @@ onMounted(async () => {
 </template>
 
 <style scoped>
+.after-sale-link {
+  margin-left: 12px;
+}
+
 /* 号码列：号码后面的运营商、省、市不换行（市名长的地区以前会折成两行） */
 :deep(.nowrap-cell .cell) {
   white-space: nowrap;

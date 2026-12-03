@@ -71,6 +71,10 @@ class AdminBootstrapService extends AbstractService
         ['code' => 'order.view', 'module' => 'order', 'name' => '订单查看（含导出）', 'type' => 'action'],
         ['code' => 'order.manage', 'module' => 'order', 'name' => '订单处理（查单、异常订单置成功/失败、手动回调、手动补单）', 'type' => 'action'],
         ['code' => 'order.reverse', 'module' => 'order', 'name' => '订单冲正（成功改失败并退款）', 'type' => 'action'],
+        ['code' => 'after_sale.view', 'module' => 'after_sale', 'name' => '售后查看', 'type' => 'action'],
+        ['code' => 'after_sale.manage', 'module' => 'after_sale', 'name' => '售后处理（回复、内部备注、关闭）', 'type' => 'action'],
+        ['code' => 'after_sale.refund', 'module' => 'after_sale', 'name' => '售后退款（给商户退余额）', 'type' => 'action'],
+        ['code' => 'after_sale.category', 'module' => 'after_sale', 'name' => '售后分类管理', 'type' => 'action'],
     ];
 
     /**
@@ -86,12 +90,12 @@ class AdminBootstrapService extends AbstractService
                 'supplier.view', 'supplier.manage', 'supplier_product.view', 'supplier_product.manage',
                 'product.view', 'product.manage', 'risk.view', 'risk.manage',
                 'merchant.view', 'merchant.manage', 'merchant.price', 'announcement.manage',
-                'order.view', 'order.manage',
+                'order.view', 'order.manage', 'after_sale.view', 'after_sale.manage',
             ],
         ],
         '财务' => [
             'remark' => '资金与对账',
-            'permissions' => ['operation_log.view', 'merchant.view', 'merchant.balance', 'merchant.credit', 'order.view', 'funding.view', 'funding.review', 'funding.config'],
+            'permissions' => ['operation_log.view', 'merchant.view', 'merchant.balance', 'merchant.credit', 'order.view', 'funding.view', 'funding.review', 'funding.config', 'after_sale.view', 'after_sale.refund'],
         ],
     ];
 

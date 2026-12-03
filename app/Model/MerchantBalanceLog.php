@@ -37,6 +37,9 @@ class MerchantBalanceLog extends Model
 
     public const TYPE_ORDER_REFUND = 'order_refund';
 
+    /** 售后退款（type 列只有 16 个字符，这个正好 16 个） */
+    public const TYPE_AFTER_SALE_REFUND = 'aftersale_refund';
+
     public bool $timestamps = false;
 
     protected ?string $table = 'merchant_balance_logs';

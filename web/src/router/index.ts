@@ -125,6 +125,18 @@ const router = createRouter({
           meta: { title: '资金流水' },
         },
         {
+          path: 'after-sale/list',
+          name: 'after-sales',
+          component: () => import('@/views/after-sale/AfterSaleListView.vue'),
+          meta: { title: '售后单' },
+        },
+        {
+          path: 'after-sale/categories',
+          name: 'after-sale-categories',
+          component: () => import('@/views/after-sale/AfterSaleCategoryListView.vue'),
+          meta: { title: '售后分类' },
+        },
+        {
           path: 'risk/segments',
           name: 'segments',
           component: () => import('@/views/risk/SegmentLookupView.vue'),

@@ -362,7 +362,7 @@ class OrderFlowTest extends HttpTestCase
             }
             $before = make(OrderSettingService::class)->duplicateWindowMinutes();
             $saved = $this->body($this->jsonRequest('PUT', '/admin/settings/order', $admin, ['timeout_minutes' => 30]));
-            $this->assertSame(['duplicate_window_minutes' => $before, 'timeout_minutes' => 30], $saved, '只改超时，拦截时间不动');
+            $this->assertSame(['duplicate_window_minutes' => $before, 'timeout_minutes' => 30, 'after_sale_days' => make(OrderSettingService::class)->afterSaleDays()], $saved, '只改超时，拦截时间不动');
 
             // 下单 40 分钟没结果：默认 120 分钟不会超时，设成 30 分钟后转超时
             $order = $this->placeOrder($merchant, $product, $mobile);

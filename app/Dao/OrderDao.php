@@ -25,6 +25,31 @@ class OrderDao extends AbstractDao
         return Order::find($id);
     }
 
+    public function lockForUpdate(int $id): ?Order
+    {
+        /* @var null|Order */
+        return $this->newQuery()->where('id', $id)->lockForUpdate()->first();
+    }
+
+    /**
+     * 售后退款：累计退款加上这次的，利润减掉这次的（没有利润的不动）。调用方已经锁住订单并检查过金额。
+     */
+    public function addAfterSaleRefund(int $id, string $total, ?string $profit): void
+    {
+        $this->newQuery()->where('id', $id)->update(['after_sale_refund' => $total, 'profit' => $profit]);
+    }
+
+    /**
+     * 这些订单的下单日期（去重）。
+     *
+     * @param list<int> $ids
+     * @return list<string>
+     */
+    public function createdDates(array $ids): array
+    {
+        return $ids === [] ? [] : $this->newQuery()->whereIn('id', $ids)->distinct()->selectRaw('date(created_at) as day')->orderBy('day')->toBase()->pluck('day')->all();
+    }
+
     /**
      * 还没记市的订单（补历史数据用），按 id 往后取一批。
      *

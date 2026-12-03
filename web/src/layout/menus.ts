@@ -1,4 +1,4 @@
-import { Bell, Box, CircleClose, CreditCard, DataLine, Document, Folder, Goods, HomeFilled, Key, List, Lock, Money, OfficeBuilding, Picture, RefreshLeft, Search, Setting, Shop, ShoppingBag, Tickets, Timer, Tools, UserFilled, Wallet, Warning } from '@element-plus/icons-vue'
+import { Bell, Box, ChatLineSquare, CircleClose, CreditCard, DataLine, Document, Folder, Goods, HomeFilled, Key, List, Lock, Money, OfficeBuilding, Picture, RefreshLeft, Search, Service, Setting, Shop, ShoppingBag, Tickets, Timer, Tools, UserFilled, Wallet, Warning } from '@element-plus/icons-vue'
 import type { MenuItem } from '@/types'
 
 /** permission 对应后端 #[RequiresPermission] 的查看权限，没有权限的菜单不显示 */
@@ -37,6 +37,15 @@ export const menus: MenuItem[] = [
       { path: '/merchant/funding-requests', title: '加款申请', icon: Wallet, permission: 'funding.view' },
       { path: '/merchant/receiving-accounts', title: '收款配置', icon: CreditCard, permission: 'funding.view' },
       { path: '/merchant/announcements', title: '公告', icon: Bell, permission: 'announcement.manage' },
+    ],
+  },
+  {
+    path: '/after-sale',
+    title: '售后中心',
+    icon: Service,
+    children: [
+      { path: '/after-sale/list', title: '售后单', icon: ChatLineSquare, permission: 'after_sale.view' },
+      { path: '/after-sale/categories', title: '售后分类', icon: Folder, permission: 'after_sale.view' },
     ],
   },
   {

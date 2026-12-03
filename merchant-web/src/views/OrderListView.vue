@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import AfterSaleCreateDialog from '@/components/AfterSaleCreateDialog.vue'
+import AfterSaleDetailDialog from '@/components/AfterSaleDetailDialog.vue'
 import StatusTag from '@/components/StatusTag.vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { ArrowDown, DocumentCopy, Download } from '@element-plus/icons-vue'
@@ -111,6 +113,35 @@ async function openDetail(row: Order) {
   detail.value = null
   detailVisible.value = true
   detail.value = await portalApi.order(row.id)
+}
+
+// ---- 售后 ----
+const createVisible = ref(false)
+const createOrder = ref<Order | null>(null)
+const afterSaleVisible = ref(false)
+const afterSaleId = ref<number | null>(null)
+
+/** 有未关闭的售后单就打开它，没有就发起；能不能发起（期限等）由服务端判断 */
+function openAfterSale(o: Order) {
+  if (o.after_sale_id !== null) {
+    showAfterSale(o.after_sale_id)
+    return
+  }
+  createOrder.value = o
+  createVisible.value = true
+}
+
+function showAfterSale(id: number) {
+  afterSaleId.value = id
+  afterSaleVisible.value = true
+}
+
+/** 售后单状态有变化：刷新列表和打开着的订单详情 */
+async function refreshAfterSale() {
+  await list.load()
+  if (detailVisible.value && detail.value) {
+    detail.value = await portalApi.order(detail.value.id)
+  }
 }
 
 // ---- 列表勾选、复制（和管理端一样） ----
@@ -267,7 +298,10 @@ onMounted(async () => {
         </template>
       </el-table-column>
       <el-table-column label="面值 / 扣款" width="120" align="right">
-        <template #default="{ row }">{{ row.face_value }} / {{ row.amount }}</template>
+        <template #default="{ row }">
+          {{ row.face_value }} / {{ row.amount }}
+          <div v-if="Number(row.after_sale_refund) > 0" class="muted">售后已退 {{ row.after_sale_refund }}</div>
+        </template>
       </el-table-column>
       <el-table-column label="状态" width="150">
         <template #default="{ row }">
@@ -283,9 +317,12 @@ onMounted(async () => {
       <el-table-column label="耗时" width="100" align="right">
         <template #default="{ row }">{{ formatDuration(row.duration) }}</template>
       </el-table-column>
-      <el-table-column label="操作" width="110" fixed="right">
+      <el-table-column label="操作" width="150" fixed="right">
         <template #default="{ row }">
           <el-button link type="primary" @click="openDetail(row as Order)">详情</el-button>
+          <el-button v-if="row.status === 'success'" link type="primary" @click="openAfterSale(row as Order)">
+            {{ row.after_sale_id !== null ? '查看售后' : '售后' }}
+          </el-button>
           <el-button v-if="cancellable(row as Order)" link type="warning" :disabled="cancelling" @click="cancelOrder(row as Order)">撤单</el-button>
         </template>
       </el-table-column>
@@ -322,6 +359,7 @@ onMounted(async () => {
           </el-descriptions-item>
           <el-descriptions-item label="面值">{{ detail.face_value }} 元</el-descriptions-item>
           <el-descriptions-item label="扣款">{{ detail.amount }} 元</el-descriptions-item>
+          <el-descriptions-item v-if="Number(detail.after_sale_refund) > 0" label="售后退款" :span="2">{{ detail.after_sale_refund }} 元</el-descriptions-item>
           <el-descriptions-item label="状态">
             <StatusTag :map="orderStatusLabels" :value="detail.status" />
             <div v-if="STATUS_TIPS[detail.status]" class="muted">{{ STATUS_TIPS[detail.status] }}</div>
@@ -341,10 +379,14 @@ onMounted(async () => {
         </el-table>
       </template>
     </div>
-    <template v-if="detail && cancellable(detail)" #footer>
-      <el-button type="warning" plain :loading="cancelling" @click="cancelOrder(detail)">撤单</el-button>
+    <template v-if="detail && (cancellable(detail) || detail.status === 'success')" #footer>
+      <el-button v-if="cancellable(detail)" type="warning" plain :loading="cancelling" @click="cancelOrder(detail)">撤单</el-button>
+      <el-button v-else type="primary" plain @click="openAfterSale(detail)">{{ detail.after_sale_id !== null ? '查看售后' : '发起售后' }}</el-button>
     </template>
   </el-dialog>
+
+  <AfterSaleCreateDialog v-model="createVisible" :order="createOrder" @opened="(id) => (showAfterSale(id), refreshAfterSale())" />
+  <AfterSaleDetailDialog :id="afterSaleId" v-model="afterSaleVisible" @changed="refreshAfterSale" />
 </template>
 
 <style scoped>

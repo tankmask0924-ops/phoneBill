@@ -67,6 +67,7 @@ export const balanceTypeLabels: LabelMap = {
   deduct: { label: '扣款', type: 'warning' },
   order_pay: { label: '下单扣款' },
   order_refund: { label: '失败退款', type: 'success' },
+  aftersale_refund: { label: '售后退款', type: 'success' },
 }
 
 /** 订单状态，见 App\Model\Order */
@@ -147,6 +148,13 @@ export function provincesLabel(provinces: string[]): string {
   return provinces.includes('*') ? '全国' : provinces.join('、')
 }
 
+/** 售后单状态，见 App\Model\AfterSale */
+export const afterSaleStatusLabels: LabelMap = {
+  pending: { label: '待处理', type: 'warning' },
+  replied: { label: '已回复', type: 'primary' },
+  closed: { label: '已关闭', type: 'info' },
+}
+
 /** 加款申请、商户付款账号的审核状态 */
 export const fundingStatusLabels: LabelMap = {
   pending: { label: '待审核', type: 'warning' },
@@ -176,6 +184,7 @@ export const moduleLabels: LabelMap = {
   merchant: { label: '商户中心' },
   order: { label: '订单中心' },
   funding: { label: '加款' },
+  after_sale: { label: '售后中心' },
   setting: { label: '系统配置' },
   admin_user: { label: '管理员账号' },
   role: { label: '角色权限' },
@@ -274,4 +283,11 @@ export const operationActionLabels: LabelMap = {
   disable_merchant_user: { label: '禁用商户后台账号' },
   reset_merchant_user_password: { label: '重置商户后台账号密码' },
   unbind_merchant_user_mobile: { label: '解绑商户后台账号手机' },
+  create_after_sale_category: { label: '新建售后分类' },
+  update_after_sale_category: { label: '修改售后分类' },
+  delete_after_sale_category: { label: '删除售后分类' },
+  reply: { label: '回复售后单' },
+  note: { label: '售后单内部备注' },
+  close_after_sale: { label: '关闭售后单' },
+  refund_after_sale: { label: '售后退款' },
 }

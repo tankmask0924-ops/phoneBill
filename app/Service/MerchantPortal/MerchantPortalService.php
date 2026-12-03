@@ -12,6 +12,7 @@ declare(strict_types=1);
 
 namespace App\Service\MerchantPortal;
 
+use App\Dao\AfterSaleDao;
 use App\Dao\MerchantBalanceLogDao;
 use App\Dao\MerchantUserDao;
 use App\Dao\OrderAttemptDao;
@@ -70,10 +71,14 @@ class MerchantPortalService extends AbstractService
         MerchantBalanceLog::TYPE_DEDUCT,
         MerchantBalanceLog::TYPE_ORDER_PAY,
         MerchantBalanceLog::TYPE_ORDER_REFUND,
+        MerchantBalanceLog::TYPE_AFTER_SALE_REFUND,
     ];
 
     #[Inject]
     protected OrderDao $orderDao;
+
+    #[Inject]
+    protected AfterSaleDao $afterSaleDao;
 
     #[Inject]
     protected MerchantUserDao $merchantUserDao;
@@ -397,12 +402,17 @@ class MerchantPortalService extends AbstractService
      */
     public function presentOrders(array $orders): array
     {
-        $unclear = $this->attemptDao->unclearProcessing(array_map(static fn (Order $o) => $o->id, $orders));
+        $ids = array_map(static fn (Order $o) => $o->id, $orders);
+        $unclear = $this->attemptDao->unclearProcessing($ids);
+        $afterSales = $this->afterSaleDao->openIdsByOrder($ids);
 
-        return array_map(function (Order $o) use ($unclear) {
+        return array_map(function (Order $o) use ($unclear, $afterSales) {
             // 来源、批次号只在后台展示，不放进 OrderService::present()（开放接口查单和回调通知用的，加字段会改变签名内容）
             $presented = ['id' => $o->id, 'product_name' => $o->product_name, 'province' => $o->province, 'source' => $o->source, 'batch_no' => $o->batch_no]
                 + $this->orderService->present($o);
+            // 没关闭的售后单、累计售后退款，同样只在后台展示
+            $presented['after_sale_id'] = $afterSales[$o->id] ?? null;
+            $presented['after_sale_refund'] = $o->after_sale_refund;
             if ($o->isCancelling()) {
                 // 撤单中：已向上游申请撤单，等结果（撤成了失败退款，没撤成照常成功）
                 $presented['status'] = 'cancelling';

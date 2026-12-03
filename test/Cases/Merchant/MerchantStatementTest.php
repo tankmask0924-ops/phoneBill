@@ -84,6 +84,8 @@ class MerchantStatementTest extends HttpTestCase
             'unfinished_count' => 1,
             'recharge_amount' => '800.00',
             'recharge_count' => 2,
+            'refund_amount' => '0.00',
+            'refund_count' => 0,
         ], array_diff_key($body['data'][0], ['generated_at' => 1]));
 
         $detail = $this->body($this->jsonRequest('GET', '/merchant/statements/' . self::DAY, $token));

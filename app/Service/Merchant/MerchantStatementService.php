@@ -25,11 +25,12 @@ use Hyperf\HttpMessage\Exception\HttpException;
 /**
  * 商户每日对账单（docs/project.md 5.1「对账单」）。
  *
- * - 每天凌晨（MerchantStatementCrontab）生成前一天的，那天有下单或有加款的商户各一张；
- * - 订单按下单时间归属日期（和商品统计、商户消费一致），加款按入账时间；
+ * - 每天凌晨（MerchantStatementCrontab）生成前一天的，那天有下单、加款或售后退款的商户各一张；
+ * - 订单按下单时间归属日期（和商品统计、商户消费一致），加款、售后退款按入账时间；
  * - 汇总：消耗金额（成功订单扣款合计，失败的已退款、处理中的不算，和商户消费口径一致）、加款金额（当日加款合计）、
  *   下单数量、成功数量；
  * - 下单明细按「商品 + 运营商 + 面值」汇总存在对账单里（快照），之后订单状态被人工改了不跟着变，要重算用 stats:merchant-statement；
+ * - 售后退款（当日售后退款合计）单独一列，消耗金额不减退款；退款明细和加款明细一样查看时实时查；
  * - 加款明细是当天的「加款」资金流水（线下加款审核、支付宝转账、后台加款），流水只写不改，查看时实时查。
  */
 class MerchantStatementService extends AbstractService
@@ -77,6 +78,13 @@ class MerchantStatementService extends AbstractService
             $m ??= self::emptyStatement();
             $m['recharge_amount'] = $recharge['amount'];
             $m['recharge_count'] = $recharge['count'];
+            unset($m);
+        }
+        foreach ($this->balanceLogDao->afterSaleRefundTotals($from, $to) as $merchantId => $refund) {
+            $m = &$merchants[$merchantId];
+            $m ??= self::emptyStatement();
+            $m['refund_amount'] = $refund['amount'];
+            $m['refund_count'] = $refund['count'];
             unset($m);
         }
 
@@ -143,7 +151,31 @@ class MerchantStatementService extends AbstractService
                 'remark' => $l->remark,
                 'created_at' => $l->created_at?->toDateTimeString(),
             ], $this->balanceLogDao->rechargesForMerchant($merchant->id, $from, $to)),
+            'refunds' => $this->refunds($merchant, $from, $to),
         ];
+    }
+
+    /**
+     * 当日售后退款明细，带订单号和手机号。
+     *
+     * @return list<array<string, mixed>>
+     */
+    private function refunds(Merchant $merchant, string $from, string $to): array
+    {
+        $logs = $this->balanceLogDao->afterSaleRefundsForMerchant($merchant->id, $from, $to);
+        $orderIds = array_values(array_unique(array_filter(array_map(static fn (MerchantBalanceLog $l) => $l->order_id, $logs))));
+        $orders = $orderIds === [] ? [] : $this->orderDao->newQuery()->whereIn('id', $orderIds)->get(['id', 'order_no', 'merchant_order_no', 'mobile'])->keyBy('id')->all();
+
+        return array_map(static fn (MerchantBalanceLog $l) => [
+            'id' => $l->id,
+            'amount' => $l->amount,
+            'balance_after' => $l->balance_after,
+            'order_no' => ($orders[$l->order_id] ?? null)?->order_no,
+            'merchant_order_no' => ($orders[$l->order_id] ?? null)?->merchant_order_no,
+            'mobile' => ($orders[$l->order_id] ?? null)?->mobile,
+            'remark' => $l->remark,
+            'created_at' => $l->created_at?->toDateTimeString(),
+        ], $logs);
     }
 
     /**
@@ -160,12 +192,14 @@ class MerchantStatementService extends AbstractService
             'unfinished_count' => max(0, $s->order_count - $s->success_count - $s->failed_count),
             'recharge_amount' => $s->recharge_amount,
             'recharge_count' => $s->recharge_count,
+            'refund_amount' => $s->refund_amount,
+            'refund_count' => $s->refund_count,
             'generated_at' => (string) $s->generated_at,
         ];
     }
 
     /**
-     * @return array{consumed_amount: string, order_count: int, success_count: int, failed_count: int, recharge_amount: string, recharge_count: int, product_details: list<array<string, mixed>>}
+     * @return array{consumed_amount: string, order_count: int, success_count: int, failed_count: int, recharge_amount: string, recharge_count: int, refund_amount: string, refund_count: int, product_details: list<array<string, mixed>>}
      */
     private static function emptyStatement(): array
     {
@@ -176,6 +210,8 @@ class MerchantStatementService extends AbstractService
             'failed_count' => 0,
             'recharge_amount' => '0.00',
             'recharge_count' => 0,
+            'refund_amount' => '0.00',
+            'refund_count' => 0,
             'product_details' => [],
         ];
     }
