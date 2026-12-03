@@ -19,6 +19,7 @@ use App\Supplier\Driver\JiedianDriver;
 use App\Supplier\Driver\KasushouDriver;
 use App\Supplier\Driver\LinxianDriver;
 use App\Supplier\Driver\LiuhaoDriver;
+use App\Supplier\Driver\MiaiDriver;
 use App\Supplier\Driver\MockDriver;
 use App\Supplier\Driver\OpenPlatformDriver;
 use App\Supplier\Driver\PhoneBillDriver;
@@ -75,6 +76,7 @@ class SupplierDriverRegistry
         PhoneBillDriver::class,
         YingfengDriver::class,
         ZengzhiDriver::class,
+        MiaiDriver::class,
     ];
 
     public function __construct(private ContainerInterface $container)
