@@ -5,7 +5,11 @@ import { useRouter } from 'vue-router'
 import { bindMobile, fetchMe, type Me, sendBindCode, setSmsLogin } from '@/api/auth'
 import { type Account, portalApi } from '@/api/portal'
 import { useMeStore } from '@/stores/me'
+import { writeClipboard } from '@/utils/clipboard'
 import { useCountdown } from '@/utils/countdown'
+
+/** 咸鱼阿奇索授权码，所有商户看到的都一样 */
+const AGISO_AUTH_CODE = 'e5e77077b84a4bbc946490d31cb2ab05'
 
 const router = useRouter()
 const account = ref<Account | null>(null)
@@ -196,7 +200,7 @@ async function resetSecret() {
 
 async function copy(text: string) {
   try {
-    await navigator.clipboard.writeText(text)
+    await writeClipboard(text)
     ElMessage.success('已复制')
   } catch {
     ElMessage.warning('复制失败，请手动选中复制')
@@ -225,6 +229,10 @@ onMounted(async () => {
         <el-descriptions-item label="IP 白名单">
           {{ account.ip_whitelist.length > 0 ? account.ip_whitelist.join('、') : '未限制' }}
           <el-button link type="primary" class="copy" @click="openIp">修改</el-button>
+        </el-descriptions-item>
+        <el-descriptions-item label="咸鱼阿奇索授权码">
+          <code>{{ AGISO_AUTH_CODE }}</code>
+          <el-button link type="primary" class="copy" @click="copy(AGISO_AUTH_CODE)">复制</el-button>
         </el-descriptions-item>
       </el-descriptions>
       <div class="tip">修改通知地址请联系平台。接口说明请向平台索取《商户接入文档》。</div>
