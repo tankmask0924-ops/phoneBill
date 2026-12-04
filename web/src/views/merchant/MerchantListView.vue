@@ -377,14 +377,20 @@ function openProducts(row: Merchant) {
 
 /** 保存价格；传 status 时同时开通 / 关闭（没开通过的商品开通时按填的价格建开通记录） */
 async function saveProduct(row: DraftRow, status?: string) {
+  // 只提交商品覆盖的运营商：草稿是从平台默认价 / 原价格拷过来的，可能带着商品已经不支持的运营商（界面上不显示），
+  // 一起提交会被服务端拒绝；不提交的运营商价格保存后会被清掉
+  const prices: Partial<Record<OperatorCode, string>> = {}
   for (const op of row.operators) {
     const value = row.draft[op]?.trim()
     if (value && !/^\d{1,9}(\.\d{1,2})?$/.test(value)) {
       ElMessage.error(`${labelOf(operatorLabels, op)}价格格式不对，最多两位小数`)
       return
     }
+    if (value) {
+      prices[op] = value
+    }
   }
-  const saved = await merchantApi.saveProduct(row.merchant_id, row.product_id, { status: status ?? row.status, prices: row.draft })
+  const saved = await merchantApi.saveProduct(row.merchant_id, row.product_id, { status: status ?? row.status, prices })
   const action = row.status === 'none' ? `已开通「${row.product_name}」` : '已保存'
   ElMessage.success(saved.warnings.length > 0 ? `${action}，有 ${saved.warnings.length} 条提醒` : action)
   priceLogPanel.value?.load()
