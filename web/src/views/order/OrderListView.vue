@@ -68,14 +68,16 @@ function defaultDates(): [string, string] | null {
   return unlimitedDates.value ? null : recentDays(1)
 }
 
-/** 没改过的默认日期：按单号、批次号、手机号或未完成状态查时不带，交给后端按不限日期查（见 OrderAdminService::filtered()） */
+/**
+ * 没改过的默认日期：按单号、批次号、手机号查时不带，交给后端按不限日期查（见 OrderAdminService::filtered()）。
+ * 按状态查照样只查日期框里的范围，和统计一致；要看以前的就改日期或清空日期框（清空后查未完成状态不限日期）。
+ */
 const initialDates = ref(defaultDates())
-const UNFINISHED = ['pending', 'processing', 'abnormal', 'timeout', 'held']
 
 function ignoresDefaultDates(params: Record<string, unknown>, dates: [string, string]): boolean {
   const untouched = initialDates.value !== null && dates[0] === initialDates.value[0] && dates[1] === initialDates.value[1]
   const filled = (key: string) => String(params[key] ?? '').trim() !== ''
-  return untouched && (filled('keyword') || filled('batch_no') || filled('mobile') || UNFINISHED.includes(String(params.status ?? '')))
+  return untouched && (filled('keyword') || filled('batch_no') || filled('mobile'))
 }
 
 /** 日期范围拆成 created_from / created_to；异常、等待处理页固定状态 */
