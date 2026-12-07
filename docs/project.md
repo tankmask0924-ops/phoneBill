@@ -566,6 +566,7 @@ app/Supplier/
     ├── ZengzhiDriver.php         # 增值业务 V2.3 话费 API（docs/增值业务接入指引文档V2.3.md）
     ├── MiaiDriver.php            # 米爱话费 API（docs/米爱接口文档.md）
     ├── YezongDriver.php          # 叶总订单中控话费 API（docs/叶总.md）
+    ├── DuobaoyuDriver.php        # 多宝鱼 Turbot 话费 API（docs/多宝鱼Turbot-API接口文档.md）
     └── XxxDriver.php             # 每家供应商一个
 ```
 
@@ -851,6 +852,16 @@ app/Supplier/
 - 字段对应：`out_order_no` = 提交单号 `attempt_no`，`product_code` = 供应商商品编码（上游「产品大厅」的编码，如 `HF_UNICOM_100`，面值、运营商由它决定），`account` = 手机号；上游 `order_no` 存为供应商订单号，成功时的 `voucher` 记进提交记录。
 - 签名：去掉 `sign`，按名 ASCII 升序拼 `k=v&...`，末尾**直接**拼 `ApiSecret`（前面没有 `&`），md5 小写；空值不发。回调用同一套验签（带空值、去掉空值两种都认），通过回纯文本 `OK`；不校验回调时间戳（上游重试最长到 24 小时，验签通过的重复回调本来就只生效一次）。
 - 结果判定：下单 `code=0` 按 `data.status`；`4010` 重复提交（上游复用原订单）按 `data.status`，没有就处理中；`4001`～`4008` 没建单，判失败换下一家；`5000` 系统异常、其他 code、没拿到返回立即转异常并标为人工处理单（见 2.5）。`status`：`success` 成功，`failed` 失败，`recharging` / `aftersale`（售后中，非终态）处理中；`resold`（已返销）判失败，订单已经成功后又来返销和 7.16 一样转异常人工处理、不退款。查单 `4009` 订单不存在：提交满 2 分钟判失败，不满只记录；其他报错、订单号对不上只记录。余额取 `data.balance`。
+
+### 7.25 多宝鱼 Turbot（驱动 `duobaoyu`）
+
+上游文档 `docs/多宝鱼Turbot-API接口文档.md`（最后是对接方式、结果判定表和待确认事项）：下单、查单、撤单、余额、回调，全部 POST JSON、顶层值都是字符串。只接话费，没有商品列表接口。和 7.12 的 Turbo TOPUP 不是一家。2026-12-07 接入。
+
+- 接口参数：接口域名（不含 `/api/public/v1`）、用户 ID `user_id`、API 密钥；服务器时间要准（±300 秒），出口 IP 可能要加白名单（`IP_NOT_ALLOWED`）。回调地址自动生成，每单随下单传 `notify_url`（见 4.2）。
+- 字段对应：`external_order_no` = 提交单号 `attempt_no`，`customer_product_code` = 供应商商品编码（面值、运营商由它决定），`target` = 手机号；`external_user_id`、`ext` 不传。上游 `order_no` 存为供应商订单号，成功时的 `serial_no` 记进提交记录。
+- 签名：去掉 `signature`（和 `ext`），key、value 都按 RFC3986 编码，按 key 升序拼 `k=v&...`（空字符串也参与），`signing_string = "POST\n" + PATH + "\n" + canonical_body`，HMAC-SHA256 小写十六进制；每次请求带新的 32 位 `nonce`。PATH 是请求路径；回调时是 `notify_url` 的路径（`/notify/supplier/{供应商编码}`），按实际收到请求的路径算的也认。回调核对 `user_id`，通过回 `success`；和 7.24 一样不校验回调时间戳。
+- 结果判定：下单 HTTP 200 + `code=OK` 按 `data.status`（命中幂等时是原订单当前状态）；`INVALID_REQUEST`（缺字段、商品不可用、余额不足、号码不合法等）和签名 / 鉴权 / IP 类错误没建单，判失败换下一家；`IDEMPOTENCY_CONFLICT`（同单号已有订单）、`INTERNAL_ERROR`、其他、没拿到返回立即转异常并标为人工处理单（见 2.5）。`status`：`SUCCESS` 成功，`FAILED` / `CANCELLED` 失败，`PENDING` / `PROCESSING` 处理中；`CHARGEBACK` / `REFUNDED`（成功后冲正 / 退款）判失败，订单已经成功的和 7.16 一样转异常人工处理、不退款。查单 404 `ORDER_NOT_FOUND`：提交满 2 分钟判失败，不满只记录；其他报错、订单号对不上只记录。余额取 `balance`（不含授信额度）。
+- 撤单：`/orders/cancel`（按 `external_order_no`），`code=OK` 且 `cancel_status` 为 `DONE` / `ACCEPTED` 是受理（结果以查单 / 回调为准），`REJECTED` 和 4xx 是拒绝，5xx、没拿到返回拿不准。
 
 ## 8. 权限
 

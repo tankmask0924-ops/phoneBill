@@ -14,6 +14,7 @@ namespace App\Supplier;
 
 use App\Supplier\Driver\ChongyidaDriver;
 use App\Supplier\Driver\DayuanrenDriver;
+use App\Supplier\Driver\DuobaoyuDriver;
 use App\Supplier\Driver\JideshengDriver;
 use App\Supplier\Driver\JiedianDriver;
 use App\Supplier\Driver\KasushouDriver;
@@ -79,6 +80,7 @@ class SupplierDriverRegistry
         ZengzhiDriver::class,
         MiaiDriver::class,
         YezongDriver::class,
+        DuobaoyuDriver::class,
     ];
 
     public function __construct(private ContainerInterface $container)
