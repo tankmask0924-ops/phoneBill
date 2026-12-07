@@ -7,7 +7,9 @@ import { ArrowDown, DocumentCopy, Download } from '@element-plus/icons-vue'
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import {
+  type BatchQueryResult,
   downloadOrders,
+  MAX_BATCH_QUERY,
   type NotifyResult,
   type Order,
   orderApi,
@@ -389,6 +391,44 @@ async function reverse() {
   if (remark) {
     await act(() => orderApi.reverse(detail.value!.id, remark), '已冲正并退款')
   }
+}
+
+// ---- 批量向供应商查单（列表勾选）----
+const batchQuerying = ref(false)
+const batchQueryVisible = ref(false)
+const batchQueryResult = ref<BatchQueryResult | null>(null)
+const queryStatusLabels: Record<string, string> = { success: '成功', failed: '失败', processing: '处理中' }
+
+async function batchQuery() {
+  if (selected.value.length > MAX_BATCH_QUERY) {
+    ElMessage.warning(`一次最多查 ${MAX_BATCH_QUERY} 笔，现在勾了 ${selected.value.length} 笔`)
+    return
+  }
+  try {
+    await ElMessageBox.confirm(
+      `向供应商查询选中的 ${selected.value.length} 笔订单？还在处理中的会按查到的结果处理（成功改成功并通知商户、失败换下一个供应商，异常订单上游查不到的置失败退款），已经有结果的只记录。同时查 5 笔，笔数多时要等一两分钟。`,
+      '批量查单',
+      { type: 'warning', confirmButtonText: '开始查单' },
+    )
+  } catch {
+    return
+  }
+  batchQuerying.value = true
+  try {
+    batchQueryResult.value = await orderApi.batchQuery(selected.value.map((o) => o.id))
+    batchQueryVisible.value = true
+    await reload()
+  } finally {
+    batchQuerying.value = false
+  }
+}
+
+/** 接口通不通：和详情里的查单弹窗一样 */
+function httpLabel(status: number | null): string {
+  if (status === null) {
+    return ''
+  }
+  return status === 0 ? '接口不通' : status >= 200 && status < 300 ? '' : `HTTP ${status}`
 }
 
 // ---- 手动回调（单笔从详情进，批量从列表勾选进）----
@@ -834,6 +874,9 @@ onMounted(async () => {
             </el-dropdown-menu>
           </template>
         </el-dropdown>
+        <el-button v-if="canManage" plain :disabled="selected.length === 0" :loading="batchQuerying" @click="batchQuery">
+          批量查单{{ selected.length ? `（${selected.length}）` : '' }}
+        </el-button>
         <el-button v-if="canManage" type="primary" plain :disabled="selected.length === 0" @click="openNotify(selected, false)">
           批量手动回调{{ selected.length ? `（${selected.length}）` : '' }}
         </el-button>
@@ -1126,6 +1169,47 @@ onMounted(async () => {
     </div>
   </el-drawer>
 
+  <el-dialog v-model="batchQueryVisible" title="批量查单结果" width="960px">
+    <template v-if="batchQueryResult">
+      <p class="batch-query-summary">
+        共 {{ batchQueryResult.total }} 笔，查了 {{ batchQueryResult.queried }} 笔，其中 {{ batchQueryResult.changed }} 笔状态有变化
+        <span v-if="batchQueryResult.total > batchQueryResult.queried">，{{ batchQueryResult.total - batchQueryResult.queried }} 笔没查</span>
+      </p>
+      <el-table :data="batchQueryResult.items" border size="small" max-height="520">
+        <el-table-column label="平台订单号" width="190">
+          <template #default="{ row }">{{ row.order_no ?? `#${row.id}` }}</template>
+        </el-table-column>
+        <el-table-column prop="mobile" label="手机号" width="115" />
+        <el-table-column label="订单状态" width="190">
+          <template #default="{ row }">
+            <template v-if="row.status_before">
+              <StatusTag :map="orderStatusLabels" :value="row.status_before" />
+              <template v-if="row.status_after && row.status_after !== row.status_before">
+                → <StatusTag :map="orderStatusLabels" :value="row.status_after" />
+              </template>
+            </template>
+            <span v-else class="muted">-</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="供应商查单结果" min-width="380">
+          <template #default="{ row }">
+            <span v-if="row.error" :class="row.skipped ? 'muted' : 'loss'">{{ row.error }}</span>
+            <div v-for="r in row.results" :key="r.attempt_no">
+              {{ r.supplier_name ?? '-' }}：
+              <b :class="r.status === 'success' ? 'gain' : r.status === 'failed' ? 'loss' : ''">{{ r.not_found ? '查无此单' : (queryStatusLabels[r.status] ?? r.status) }}</b>
+              <span v-if="r.message" class="muted"> {{ r.message }}</span>
+              <span v-if="httpLabel(r.http_status)" class="loss"> {{ httpLabel(r.http_status) }}</span>
+              <span v-if="!r.applied" class="muted">（已有结果，只记录）</span>
+            </div>
+          </template>
+        </el-table-column>
+      </el-table>
+    </template>
+    <template #footer>
+      <el-button type="primary" @click="batchQueryVisible = false">知道了</el-button>
+    </template>
+  </el-dialog>
+
   <el-dialog v-model="notifyVisible" :title="notifyFromDetail ? '手动回调' : `批量手动回调（${notifyOrders.length} 笔）`" width="620px">
     <el-alert type="warning" :closable="false" show-icon class="warning">
       订单会按你选的结果改，再推送给商户。<b>请先到上游核实充值结果</b>，选错会造成资损。
@@ -1242,6 +1326,10 @@ onMounted(async () => {
 </template>
 
 <style scoped>
+.batch-query-summary {
+  margin: 0 0 8px;
+}
+
 .after-sale-link {
   margin-left: 12px;
 }

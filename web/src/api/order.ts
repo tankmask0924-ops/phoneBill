@@ -167,6 +167,38 @@ export interface OrderFilterOptions {
 /** 手动回调的结果 */
 export type NotifyResult = 'success' | 'failed'
 
+/** 批量查单每笔的结果：results 是这笔每个提交查到的；skipped 是没查的（没提交过、订单不存在） */
+export interface BatchQueryItem {
+  id: number
+  order_no: string | null
+  mobile: string | null
+  status_before: string | null
+  status_after: string | null
+  results: {
+    attempt_no: string
+    supplier_name: string | null
+    status: string
+    message: string | null
+    http_status: number | null
+    not_found: boolean
+    applied: boolean
+  }[]
+  error: string | null
+  skipped: boolean
+}
+
+export interface BatchQueryResult {
+  total: number
+  /** 实际查了几笔 */
+  queried: number
+  /** 查完状态变了的 */
+  changed: number
+  items: BatchQueryItem[]
+}
+
+/** 批量查单一次最多几笔，和后端 OrderAdminService::MAX_BATCH_QUERY 一致 */
+export const MAX_BATCH_QUERY = 50
+
 export interface BatchNotifyResult {
   total: number
   succeeded: number
@@ -193,6 +225,8 @@ export const orderApi = {
   /** 手动回调：订单按选的结果改（失败退款，失败改成功重新扣款），再推给商户 */
   manualNotify: (id: number, result: NotifyResult, remark: string) =>
     http.post<OrderDetail>(`/admin/orders/${id}/notify`, { result, remark }),
+  /** 批量向供应商查单：每笔按人工查单的规则处理，同时查 5 笔，最多 50 笔，最慢要一两分钟 */
+  batchQuery: (ids: number[]) => http.post<BatchQueryResult>('/admin/orders/batch-query', { ids }, 180000),
   /** 批量手动回调：逐笔处理，failures 是没处理成的 */
   batchNotify: (ids: number[], result: NotifyResult, remark: string) =>
     http.post<BatchNotifyResult>('/admin/orders/batch-notify', { ids, result, remark }),

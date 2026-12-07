@@ -135,6 +135,15 @@ class OrderController extends AbstractController
     #[Middleware(AdminAuthMiddleware::class)]
     #[Middleware(AdminPermissionMiddleware::class)]
     #[RequiresPermission('order.manage')]
+    #[PostMapping(path: 'batch-query')]
+    public function batchQuery(): array
+    {
+        return $this->orderAdminService->batchQuery($this->admin(), $this->request->input('ids'), $this->clientIp());
+    }
+
+    #[Middleware(AdminAuthMiddleware::class)]
+    #[Middleware(AdminPermissionMiddleware::class)]
+    #[RequiresPermission('order.manage')]
     #[PostMapping(path: 'batch-notify')]
     public function batchManualNotify(): array
     {

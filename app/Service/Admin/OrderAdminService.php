@@ -43,9 +43,11 @@ use App\Service\Product\ProductRouteService;
 use App\Service\Product\ProductStatsService;
 use App\Support\RedisLock;
 use Carbon\CarbonInterface;
+use Hyperf\Coroutine\Parallel;
 use Hyperf\Database\Model\Builder;
 use Hyperf\Di\Annotation\Inject;
 use Hyperf\HttpMessage\Exception\HttpException;
+use Throwable;
 
 /**
  * 订单中心：列表、详情、导出，以及人工处理（docs/project.md 4.7）。
@@ -77,6 +79,12 @@ class OrderAdminService extends AbstractService
     private const MAX_BATCH_NOTIFY = 100;
 
     private const MAX_BATCH_RESUPPLY = 100;
+
+    /** 批量查单一次最多几笔：每笔要实时调上游，最慢 10 秒左右 */
+    private const MAX_BATCH_QUERY = 50;
+
+    /** 批量查单同时查几笔，别把上游的查单接口打满 */
+    private const BATCH_QUERY_CONCURRENCY = 5;
 
     private const STATUSES = [Order::STATUS_PENDING, Order::STATUS_PROCESSING, Order::STATUS_ABNORMAL, Order::STATUS_TIMEOUT, Order::STATUS_HELD, Order::STATUS_SUCCESS, Order::STATUS_FAILED];
 
@@ -328,31 +336,80 @@ class OrderAdminService extends AbstractService
     public function query(AdminUser $operator, int $id, ?string $ip): array
     {
         $order = $this->findOrFail($id);
-        $attempts = $this->attemptDao->forOrder($order->id);
-        if ($attempts->isEmpty()) {
-            throw new HttpException(422, '这个订单还没有提交给供应商，没法查单');
-        }
-        $results = [];
-        foreach ($attempts as $attempt) {
-            $before = $this->orderDao->find($order->id)?->status;
-            $result = $this->processService->queryAttempt($attempt, true);
-            // 异常订单上游查不到订单被置为失败：提交可能早已被定时查单记成失败，也算这次处理了
-            $failedNotFound = $result->notFound && $before === Order::STATUS_ABNORMAL && $this->orderDao->find($order->id)?->status === Order::STATUS_FAILED;
-            $results[] = [
-                'attempt_no' => $attempt->attempt_no,
-                'status' => $result->status->value,
-                'message' => $result->message,
-                // 接口通不通：HTTP 状态码，0 = 没拿到响应（连不上、超时）
-                'http_status' => $result->httpStatus,
-                // 上游明确回复查不到这笔订单（异常订单人工查单时据此置失败并通知商户）
-                'not_found' => $result->notFound,
-                // 提交本来还在处理中、这次按查单结果处理了；已有结果的只记录
-                'applied' => $attempt->status === OrderAttempt::STATUS_PROCESSING || $failedNotFound,
-            ];
-        }
+        // supplier_id 只给批量查单显示供应商名用，单笔查单的返回保持原样
+        $results = array_map(static fn (array $r) => array_diff_key($r, ['supplier_id' => true]), $this->queryOrderAttempts($order));
         $this->operationLogDao->record($operator->id, self::MODULE, 'query_order', 'order', $order->id, null, ['results' => $results], $ip);
 
         return $this->detail($order->id) + ['query_results' => $results];
+    }
+
+    /**
+     * 批量向供应商查单：每笔按人工查单（query()）同样的规则，把它的每个提交都查一次，还在处理中的按结果处理
+     * （成功改成功并通知商户、失败换下一个供应商、异常订单上游查不到的置失败退款）。
+     * 同时最多查 BATCH_QUERY_CONCURRENCY 笔，一次最多 MAX_BATCH_QUERY 笔；没提交过的跳过，单笔出错不影响其他的。
+     * 每笔查了的记一条操作日志。
+     *
+     * @return array{total: int, queried: int, changed: int, items: list<array<string, mixed>>}
+     */
+    public function batchQuery(AdminUser $operator, mixed $ids, ?string $ip): array
+    {
+        $ids = is_array($ids) ? array_values(array_unique(array_map('intval', array_filter($ids, 'is_numeric')))) : [];
+        if ($ids === [] || count($ids) > self::MAX_BATCH_QUERY) {
+            throw new HttpException(422, '请选择订单，一次最多 ' . self::MAX_BATCH_QUERY . ' 笔');
+        }
+        $orders = $this->orderDao->newQuery()->whereIn('id', $ids)->get()->keyBy('id');
+        $parallel = new Parallel(self::BATCH_QUERY_CONCURRENCY);
+        foreach ($ids as $id) {
+            $order = $orders->get($id);
+            if ($order !== null) {
+                $parallel->add(function () use ($order) {
+                    try {
+                        return ['results' => $this->queryOrderAttempts($order), 'error' => null];
+                    } catch (HttpException $e) {
+                        return ['results' => [], 'error' => $e->getMessage(), 'skipped' => true];
+                    } catch (Throwable $e) {
+                        return ['results' => [], 'error' => '查单出错：' . $e->getMessage()];
+                    }
+                }, $id);
+            }
+        }
+        $outcomes = $parallel->wait(false);
+        $after = $this->orderDao->newQuery()->whereIn('id', $ids)->pluck('status', 'id')->all();
+        $supplierIds = [];
+        foreach ($outcomes as $outcome) {
+            foreach ($outcome['results'] ?? [] as $r) {
+                $supplierIds[$r['supplier_id']] = $r['supplier_id'];
+            }
+        }
+        $suppliers = $this->supplierDao->namesWithTrashed(array_values($supplierIds));
+
+        $items = [];
+        $queried = $changed = 0;
+        foreach ($ids as $id) {
+            $order = $orders->get($id);
+            $outcome = $outcomes[$id] ?? null;
+            $results = array_map(static fn (array $r) => $r + ['supplier_name' => $suppliers[$r['supplier_id']] ?? null], $outcome['results'] ?? []);
+            $statusAfter = $after[$id] ?? null;
+            if ($order !== null && $results !== []) {
+                ++$queried;
+                $this->operationLogDao->record($operator->id, self::MODULE, 'query_order', 'order', $order->id, null, ['results' => $results, 'batch' => true], $ip);
+                if ($statusAfter !== $order->status) {
+                    ++$changed;
+                }
+            }
+            $items[] = [
+                'id' => $id,
+                'order_no' => $order?->order_no,
+                'mobile' => $order?->mobile,
+                'status_before' => $order?->status,
+                'status_after' => $statusAfter,
+                'results' => $results,
+                'error' => $order === null ? '订单不存在' : ($outcome === null ? '查单出错' : $outcome['error']),
+                'skipped' => $order === null || ($outcome['skipped'] ?? false),
+            ];
+        }
+
+        return ['total' => count($ids), 'queried' => $queried, 'changed' => $changed, 'items' => $items];
     }
 
     /**
@@ -611,6 +668,40 @@ class OrderAdminService extends AbstractService
         }
 
         return ['total' => count($ids), 'succeeded' => count($ids) - count($failures), 'failures' => $failures];
+    }
+
+    /**
+     * 这笔订单的每个提交都立即查一次单（人工查单、批量查单共用）。
+     *
+     * @return list<array<string, mixed>>
+     */
+    private function queryOrderAttempts(Order $order): array
+    {
+        $attempts = $this->attemptDao->forOrder($order->id);
+        if ($attempts->isEmpty()) {
+            throw new HttpException(422, '这个订单还没有提交给供应商，没法查单');
+        }
+        $results = [];
+        foreach ($attempts as $attempt) {
+            $before = $this->orderDao->find($order->id)?->status;
+            $result = $this->processService->queryAttempt($attempt, true);
+            // 异常订单上游查不到订单被置为失败：提交可能早已被定时查单记成失败，也算这次处理了
+            $failedNotFound = $result->notFound && $before === Order::STATUS_ABNORMAL && $this->orderDao->find($order->id)?->status === Order::STATUS_FAILED;
+            $results[] = [
+                'attempt_no' => $attempt->attempt_no,
+                'supplier_id' => $attempt->supplier_id,
+                'status' => $result->status->value,
+                'message' => $result->message,
+                // 接口通不通：HTTP 状态码，0 = 没拿到响应（连不上、超时）
+                'http_status' => $result->httpStatus,
+                // 上游明确回复查不到这笔订单（异常订单人工查单时据此置失败并通知商户）
+                'not_found' => $result->notFound,
+                // 提交本来还在处理中、这次按查单结果处理了；已有结果的只记录
+                'applied' => $attempt->status === OrderAttempt::STATUS_PROCESSING || $failedNotFound,
+            ];
+        }
+
+        return $results;
     }
 
     private function notifyResult(mixed $result): string

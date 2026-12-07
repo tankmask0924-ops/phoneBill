@@ -12,6 +12,7 @@ declare(strict_types=1);
 
 namespace HyperfTest\Cases\Admin;
 
+use App\Model\AdminOperationLog;
 use App\Model\Merchant;
 use App\Model\MerchantBalanceLog;
 use App\Model\Order;
@@ -343,6 +344,41 @@ class OrderControllerTest extends HttpTestCase
         $this->assertSame('98.00', $reversed['cost_price'], '成本留着对账');
         $this->assertSame(bcadd($balance, '99.50', 2), Merchant::find($merchant->id)->balance);
         $this->assertSame(422, $this->jsonRequest('POST', "/admin/orders/{$order->id}/reverse", $token, ['remark' => 'again'])->getStatusCode());
+    }
+
+    public function testBatchQuery()
+    {
+        $token = $this->loginAs($this->createAdminWithPermissions(['order.view', 'order.manage']));
+        [$merchant, $product, $sp] = $this->fixture();
+        $processing = $this->createOrder($merchant, $product, $sp, Order::STATUS_PROCESSING);
+        $done = $this->createOrder($merchant, $product, $sp, Order::STATUS_SUCCESS);
+        $notSubmitted = $this->createOrder($merchant, $product, $sp, Order::STATUS_PENDING);
+        OrderAttempt::where('order_id', $notSubmitted->id)->delete();
+
+        foreach ([['ids' => []], ['ids' => 'x'], ['ids' => range(1, 51)]] as $bad) {
+            $this->assertSame(422, $this->jsonRequest('POST', '/admin/orders/batch-query', $token, $bad)->getStatusCode(), json_encode($bad));
+        }
+        $this->assertSame(403, $this->jsonRequest('POST', '/admin/orders/batch-query', $this->loginAs($this->createAdminWithPermissions(['order.view'])), ['ids' => [$processing->id]])->getStatusCode());
+
+        $response = $this->jsonRequest('POST', '/admin/orders/batch-query', $token, ['ids' => [$processing->id, $done->id, $notSubmitted->id, 999999999]]);
+        $this->assertSame(200, $response->getStatusCode(), (string) $response->getBody());
+        $body = $this->body($response);
+        $this->assertSame([4, 2, 1], [$body['total'], $body['queried'], $body['changed']]);
+        $items = array_column($body['items'], null, 'id');
+
+        // 处理中的查到成功：改成功并通知商户
+        $this->assertSame(['processing', 'success'], [$items[$processing->id]['status_before'], $items[$processing->id]['status_after']]);
+        $this->assertSame(['success', true], [$items[$processing->id]['results'][0]['status'], $items[$processing->id]['results'][0]['applied']]);
+        $this->assertNotNull($items[$processing->id]['results'][0]['supplier_name']);
+        $this->assertSame(Order::STATUS_SUCCESS, Order::find($processing->id)->status);
+        // 已有结果的只记录
+        $this->assertSame(['success', 'success', false], [$items[$done->id]['status_before'], $items[$done->id]['status_after'], $items[$done->id]['results'][0]['applied']]);
+        $this->assertNull($items[$done->id]['error']);
+        // 没提交过的、不存在的跳过，不影响其他的
+        $this->assertSame([true, []], [$items[$notSubmitted->id]['skipped'], $items[$notSubmitted->id]['results']]);
+        $this->assertStringContainsString('还没有提交给供应商', $items[$notSubmitted->id]['error']);
+        $this->assertSame([true, '订单不存在'], [$items[999999999]['skipped'], $items[999999999]['error']]);
+        $this->assertSame(2, AdminOperationLog::where('action', 'query_order')->whereIn('target_id', [$processing->id, $done->id])->count(), '查了的每笔记一条操作日志');
     }
 
     public function testQueryAndManualNotify()
