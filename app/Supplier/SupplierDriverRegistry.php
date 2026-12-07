@@ -29,6 +29,7 @@ use App\Supplier\Driver\ShangtengDriver;
 use App\Supplier\Driver\TurboDriver;
 use App\Supplier\Driver\XuanjieDriver;
 use App\Supplier\Driver\YbDriver;
+use App\Supplier\Driver\YezongDriver;
 use App\Supplier\Driver\YingfengDriver;
 use App\Supplier\Driver\YingyetingDriver;
 use App\Supplier\Driver\YixinyouDriver;
@@ -77,6 +78,7 @@ class SupplierDriverRegistry
         YingfengDriver::class,
         ZengzhiDriver::class,
         MiaiDriver::class,
+        YezongDriver::class,
     ];
 
     public function __construct(private ContainerInterface $container)
