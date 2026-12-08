@@ -18,6 +18,7 @@ use App\Supplier\Driver\DuobaoyuDriver;
 use App\Supplier\Driver\JideshengDriver;
 use App\Supplier\Driver\JiedianDriver;
 use App\Supplier\Driver\KasushouDriver;
+use App\Supplier\Driver\KedaDriver;
 use App\Supplier\Driver\LinxianDriver;
 use App\Supplier\Driver\LiuhaoDriver;
 use App\Supplier\Driver\MiaiDriver;
@@ -81,6 +82,7 @@ class SupplierDriverRegistry
         MiaiDriver::class,
         YezongDriver::class,
         DuobaoyuDriver::class,
+        KedaDriver::class,
     ];
 
     public function __construct(private ContainerInterface $container)

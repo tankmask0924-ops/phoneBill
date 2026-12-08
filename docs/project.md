@@ -567,6 +567,7 @@ app/Supplier/
     ├── MiaiDriver.php            # 米爱话费 API（docs/米爱接口文档.md）
     ├── YezongDriver.php          # 叶总订单中控话费 API（docs/叶总.md）
     ├── DuobaoyuDriver.php        # 多宝鱼 Turbot 话费 API（docs/多宝鱼Turbot-API接口文档.md）
+    ├── KedaDriver.php            # 科答权益话费 API，和节点同一套平台，继承 JiedianDriver（docs/科答权益API接口文.md）
     └── XxxDriver.php             # 每家供应商一个
 ```
 
@@ -862,6 +863,13 @@ app/Supplier/
 - 签名：去掉 `signature`（和 `ext`），key、value 都按 RFC3986 编码，按 key 升序拼 `k=v&...`（空字符串也参与），`signing_string = "POST\n" + PATH + "\n" + canonical_body`，HMAC-SHA256 小写十六进制；每次请求带新的 32 位 `nonce`。PATH 是请求路径；回调时是 `notify_url` 的路径（`/notify/supplier/{供应商编码}`），按实际收到请求的路径算的也认。回调核对 `user_id`，通过回 `success`；和 7.24 一样不校验回调时间戳。
 - 结果判定：下单 HTTP 200 + `code=OK` 按 `data.status`（命中幂等时是原订单当前状态）；`INVALID_REQUEST`（缺字段、商品不可用、余额不足、号码不合法等）和签名 / 鉴权 / IP 类错误没建单，判失败换下一家；`IDEMPOTENCY_CONFLICT`（同单号已有订单）、`INTERNAL_ERROR`、其他、没拿到返回立即转异常并标为人工处理单（见 2.5）。`status`：`SUCCESS` 成功，`FAILED` / `CANCELLED` 失败，`PENDING` / `PROCESSING` 处理中；`CHARGEBACK` / `REFUNDED`（成功后冲正 / 退款）判失败，订单已经成功的和 7.16 一样转异常人工处理、不退款。查单 404 `ORDER_NOT_FOUND`：提交满 2 分钟判失败，不满只记录；其他报错、订单号对不上只记录。余额取 `balance`（不含授信额度）。
 - 撤单：`/orders/cancel`（按 `external_order_no`），`code=OK` 且 `cancel_status` 为 `DONE` / `ACCEPTED` 是受理（结果以查单 / 回调为准），`REJECTED` 和 4xx 是拒绝，5xx、没拿到返回拿不准。
+
+### 7.26 科答权益（驱动 `keda`）
+
+上游文档 `docs/科答权益API接口文.md`（最后是对接方式和待确认事项）。**和 7.16 节点是同一套平台**：路径（`/prod-api/module-api/external/...`）、`{data, sign, timestamp, appId, appKey}` 报文、签名、下单 / 回调字段、没有查单接口、回调不带签名全都一样，驱动 `KedaDriver` 继承 `JiedianDriver`，结果判定、回调 IP 校验、商品列表、余额全部沿用 7.16。2026-12-08 接入。
+
+- 接口参数和节点一样（接口域名 `https://o2o.8910.net`、`appId`、`appKey`、选填用户 ID / 余额分类 ID、**必填上游回调 IP**），另加选填 `requestCode`。
+- `requestCode`：文档列为公共参数（给了值），但没写放在哪、示例里也没有。现在后台填了就作为顶层字段随每个请求发（和 `appId` 同级，不放进 `data`、不参与签名），不填不发；联调时上游报错再按上游说法调整。
 
 ## 8. 权限
 

@@ -217,6 +217,17 @@ class JiedianDriver implements SupplierDriverInterface, ProvidesUpstreamProducts
     }
 
     /**
+     * 同一套平台的其他上游（如科答权益）要多带的顶层公共参数，不参与签名；节点没有。
+     *
+     * @param array<string, string> $config
+     * @return array<string, string>
+     */
+    protected function extraPublicParams(array $config): array
+    {
+        return [];
+    }
+
+    /**
      * 回调来源是不是后台填的上游回调 IP；没填一律不认。
      *
      * @param array<string, string> $config
@@ -257,9 +268,9 @@ class JiedianDriver implements SupplierDriverInterface, ProvidesUpstreamProducts
         $data = array_filter($data, static fn ($v) => $v !== null && $v !== '');
         $appKey = $config['app_key'] ?? '';
         $timestamp = (int) floor(microtime(true) * 1000);
-        $logged = ['data' => $data, 'timestamp' => $timestamp, 'appId' => $config['app_id'] ?? ''];
+        $logged = ['data' => $data, 'timestamp' => $timestamp, 'appId' => $config['app_id'] ?? ''] + $this->extraPublicParams($config);
         $sent = (string) json_encode($logged, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
-        $payload = ['data' => (object) $data, 'sign' => self::sign($data, $appKey, $timestamp), 'timestamp' => $timestamp, 'appId' => $logged['appId'], 'appKey' => $appKey];
+        $payload = ['data' => (object) $data, 'sign' => self::sign($data, $appKey, $timestamp), 'timestamp' => $timestamp, 'appId' => $logged['appId'], 'appKey' => $appKey] + $this->extraPublicParams($config);
         $url = rtrim($config['api_url'] ?? '', '/') . $path;
         try {
             $response = $this->http->postJson($url, $payload, $timeout);
