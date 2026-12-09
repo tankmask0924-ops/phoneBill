@@ -35,17 +35,27 @@ use RuntimeException;
  *   网络异常、HTTP 出错、返回无法解析（没有拿到返回值）按接口异常处理，订单立即转异常人工处理（2026-10-15 定）；
  * - 查单 2001 查不到订单只记录，订单状态不动（下单受理了就以下单为准，2026-10-15 定）；
  * - 响应里的 sign 怎么算（data 是嵌套对象）文档没说，不验。
+ *
+ * 天津惠省（HuishengDriver）是同一套平台，继承这个类，多一种面值下单（/api/order/phone），见 modes()。
  */
 class PikoudaiDriver implements SupplierDriverInterface
 {
-    private const PATH_RECHARGE = '/api/order/phone-by-product';
+    /** 接入方式：产品编码下单（不配或配了不支持的方式也走它） */
+    protected const MODE_PRODUCT = 'product';
 
-    private const PATH_RECHARGE_ANY = '/api/order/phone-any';
+    /** 接入方式：话费任意充 */
+    protected const MODE_ANY = 'any';
 
-    /** 接入方式：任意充（不配或配别的都是产品编码下单） */
-    private const MODE_ANY = 'any';
+    /** 接入方式：面值下单（皮口袋文档里没有，天津惠省用） */
+    protected const MODE_FACE = 'face';
 
-    /** 任意充的 isp_name 只能传这三个，别的运营商不传，由上游自己判断 */
+    private const PATHS = [
+        self::MODE_PRODUCT => '/api/order/phone-by-product',
+        self::MODE_ANY => '/api/order/phone-any',
+        self::MODE_FACE => '/api/order/phone',
+    ];
+
+    /** 任意充 / 面值下单的 isp_name 只能传这三个，别的运营商不传，由上游自己判断 */
     private const ISP_NAMES = [
         'cmcc' => '移动',
         'cucc' => '联通',
@@ -96,11 +106,12 @@ class PikoudaiDriver implements SupplierDriverInterface
             ['key' => 'api_url', 'label' => '接口域名', 'type' => 'text', 'required' => true, 'placeholder' => 'https://上游域名'],
             ['key' => 'merchant_no', 'label' => '商户编号（merchant_no）', 'type' => 'text', 'required' => true],
             ['key' => 'secret', 'label' => '密钥', 'type' => 'secret', 'required' => true],
-            ['key' => 'mode', 'label' => '接入方式', 'type' => 'select', 'required' => false, 'options' => [
-                ['value' => 'product', 'label' => '产品编码下单（默认，商品编码填上游产品编码）'],
-                ['value' => self::MODE_ANY, 'label' => '话费任意充（按面值下单，商品编码不用）'],
-            ]],
-            ['key' => 'charge_mode', 'label' => '任意充快慢充', 'type' => 'select', 'required' => false, 'options' => [
+            ['key' => 'mode', 'label' => '接入方式', 'type' => 'select', 'required' => false, 'options' => array_map(
+                static fn (string $value, string $label) => ['value' => $value, 'label' => $label],
+                array_keys($this->modes()),
+                $this->modes(),
+            )],
+            ['key' => 'charge_mode', 'label' => '快慢充（产品编码下单不传）', 'type' => 'select', 'required' => false, 'options' => [
                 ['value' => 'none', 'label' => '不传'],
                 ['value' => '快充', 'label' => '快充'],
                 ['value' => '慢充', 'label' => '慢充'],
@@ -110,29 +121,25 @@ class PikoudaiDriver implements SupplierDriverInterface
 
     public function recharge(RechargeRequest $request): RechargeResult
     {
-        if (($request->config['mode'] ?? '') === self::MODE_ANY) {
-            $business = [
-                'merchant_order_no' => $request->attemptNo,
-                'amount' => $request->faceValue,
-                'equity_number' => $request->mobile,
-                'notify_url' => $request->config['notify_url'] ?? '',
-            ];
+        $mode = $request->config['mode'] ?? '';
+        if (! isset($this->modes()[$mode])) {
+            $mode = self::MODE_PRODUCT;
+        }
+        $business = ['merchant_order_no' => $request->attemptNo];
+        $unsigned = [];
+        if ($mode === self::MODE_PRODUCT) {
+            $business += ['product_no' => $request->externalCode, 'num' => 1];
+        } else {
+            $business += $mode === self::MODE_ANY ? ['amount' => $request->faceValue] : ['face_value' => $request->faceValue, 'num' => 1];
             if (isset(self::ISP_NAMES[$request->operator])) {
                 $business['isp_name'] = self::ISP_NAMES[$request->operator];
             }
             $chargeMode = $request->config['charge_mode'] ?? '';
             // charge_mode 不参与签名
             $unsigned = in_array($chargeMode, self::CHARGE_MODES, true) ? ['charge_mode' => $chargeMode] : [];
-            [$sent, $response] = $this->call($request->config, self::PATH_RECHARGE_ANY, $business, 10.0, $unsigned);
-        } else {
-            [$sent, $response] = $this->call($request->config, self::PATH_RECHARGE, [
-                'merchant_order_no' => $request->attemptNo,
-                'product_no' => $request->externalCode,
-                'num' => 1,
-                'equity_number' => $request->mobile,
-                'notify_url' => $request->config['notify_url'] ?? '',
-            ], 10.0);
         }
+        $business += ['equity_number' => $request->mobile, 'notify_url' => $request->config['notify_url'] ?? ''];
+        [$sent, $response] = $this->call($request->config, self::PATHS[$mode], $business, 10.0, $unsigned);
         $body = $this->decode($response['body']);
         if ($body === null) {
             // HTTP 出错、返回无法解析：没有拿到返回值，不知道建没建单，转异常人工处理
@@ -212,6 +219,19 @@ class PikoudaiDriver implements SupplierDriverInterface
         }
 
         return md5($plain . $secret);
+    }
+
+    /**
+     * 支持的接入方式：值 => 后台下拉框显示的说明。
+     *
+     * @return array<string, string>
+     */
+    protected function modes(): array
+    {
+        return [
+            self::MODE_PRODUCT => '产品编码下单（默认，商品编码填上游产品编码）',
+            self::MODE_ANY => '话费任意充（按面值下单，商品编码不用）',
+        ];
     }
 
     /**
