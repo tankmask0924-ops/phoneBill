@@ -41,7 +41,7 @@ use RuntimeException;
 use function Hyperf\Support\make;
 
 /**
- * 皮口袋驱动：键值直连 md5 签名、结果判定、回调验签（docs/话费接口.md）。
+ * 皮口袋驱动：键值直连 md5 签名、结果判定、回调验签（docs/皮口袋.md）。
  *
  * @internal
  * @coversNothing

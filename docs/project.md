@@ -546,7 +546,7 @@ app/Supplier/
     ├── ShangtengDriver.php       # 商腾科技话费 API（docs/API接口.md）
     ├── ZhongkongDriver.php       # 中控话费 API（docs/中控API接口.md）
     ├── DayuanrenDriver.php       # 大猿人话费 API（docs/大猿人API接口.md）
-    ├── PikoudaiDriver.php        # 皮口袋话费 API（docs/话费接口.md，产品编码下单 / 任意充）
+    ├── PikoudaiDriver.php        # 皮口袋话费 API（docs/皮口袋.md，产品编码下单 / 任意充）
     ├── LiuhaoDriver.php          # 刘浩话费 API（docs/充值API.md）
     ├── YingyetingDriver.php      # 营业厅话费 API（docs/营业厅.md）
     ├── ChongyidaDriver.php       # 充易达话费 API（docs/充易达.md）
@@ -653,7 +653,7 @@ app/Supplier/
 
 ### 7.5 皮口袋（驱动 `pikoudai`）
 
-上游文档 `docs/话费接口.md`（话费部分摘录，最后是对接方式、结果判定表和待确认事项；上游完整文档 `docs/皮口袋虚拟商品分销平台接口文档.md`）：产品编码下单、话费任意充、查单、余额、结果回调，全部 POST JSON。只接话费，没有话费商品列表接口。
+上游文档 `docs/皮口袋.md`（话费部分摘录，最后是对接方式、结果判定表和待确认事项；上游完整文档 `docs/皮口袋虚拟商品分销平台接口文档.md`）：产品编码下单、话费任意充、查单、余额、结果回调，全部 POST JSON。只接话费，没有话费商品列表接口。
 
 - 接口参数：接口域名（路径 `/api/...` 写在驱动里）、商户编号（`merchant_no`）、密钥、接入方式（产品编码下单 / 话费任意充，默认产品编码下单）、任意充快慢充（不传 / 快充 / 慢充）；回调地址自动生成（见 4.2）。
 - 两种接入方式，按供应商选，查单、余额、回调两种方式一样（2026-12-09 加任意充）：
