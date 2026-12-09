@@ -18,6 +18,8 @@ namespace App\Supplier\Driver;
  * 和皮口袋（PikoudaiDriver，docs/皮口袋.md）是同一套平台：签名、下单返回、查单、余额、回调、错误码全都一样，
  * 规则全部沿用皮口袋。只多一种接入方式「面值下单」（/api/order/phone：face_value 传面值、num 固定 1、
  * isp_name 传运营商），三种方式（面值 / 产品编码 / 任意充）都能选；接入方式必选，不给默认值。
+ *
+ * 下单 1003 订单号重复、1007 系统繁忙文档写的是「已经提交过」「需人工确认或查询」，仍和皮口袋一样判失败换下一家（2026-12-09 定）。
  */
 class HuishengDriver extends PikoudaiDriver
 {

@@ -124,6 +124,16 @@ class HuishengDriverTest extends HttpTestCase
         $this->assertStringContainsString('[1011] 禁止进单', $result->message);
         $this->assertArrayNotHasKey('isp_name', $this->http->requests[0]['payload']);
         $this->assertArrayNotHasKey('charge_mode', $this->http->requests[0]['payload']);
+
+        // 1003 订单号重复、1007 系统繁忙：判失败换下一家，不转异常（2026-12-09 定）
+        foreach (['1003' => '订单号重复', '1007' => '系统繁忙'] as $code => $label) {
+            $code = (string) $code;
+            $this->respond(['code' => (int) $code, 'message' => '']);
+            $result = $this->driver()->recharge($this->request(self::CONFIG, 'cmcc', 100));
+            $this->assertSame(RechargeStatus::Failed, $result->status, $code);
+            $this->assertFalse($result->callFailed, $code);
+            $this->assertStringContainsString("[{$code}] {$label}", $result->message);
+        }
     }
 
     public function testProductAndAnyModes()
