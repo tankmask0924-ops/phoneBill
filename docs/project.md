@@ -546,7 +546,7 @@ app/Supplier/
     ├── ShangtengDriver.php       # 商腾科技话费 API（docs/API接口.md）
     ├── ZhongkongDriver.php       # 中控话费 API（docs/中控API接口.md）
     ├── DayuanrenDriver.php       # 大猿人话费 API（docs/大猿人API接口.md）
-    ├── PikoudaiDriver.php        # 皮口袋话费 API（docs/话费接口.md）
+    ├── PikoudaiDriver.php        # 皮口袋话费 API（docs/话费接口.md，产品编码下单 / 任意充）
     ├── LiuhaoDriver.php          # 刘浩话费 API（docs/充值API.md）
     ├── YingyetingDriver.php      # 营业厅话费 API（docs/营业厅.md）
     ├── ChongyidaDriver.php       # 充易达话费 API（docs/充易达.md）
@@ -653,10 +653,13 @@ app/Supplier/
 
 ### 7.5 皮口袋（驱动 `pikoudai`）
 
-上游文档 `docs/话费接口.md`（最后是对接方式、结果判定表和待确认事项）：产品编码下单、查单、余额、结果回调，全部 POST JSON。只接话费，没有商品列表接口。
+上游文档 `docs/话费接口.md`（话费部分摘录，最后是对接方式、结果判定表和待确认事项；上游完整文档 `docs/皮口袋虚拟商品分销平台接口文档.md`）：产品编码下单、话费任意充、查单、余额、结果回调，全部 POST JSON。只接话费，没有话费商品列表接口。
 
-- 接口参数：接口域名（路径 `/api/...` 写在驱动里）、商户编号（`merchant_no`）、密钥；回调地址自动生成（见 4.2）。
-- 字段对应：`merchant_order_no` = 提交单号 `attempt_no`，`product_no` = 供应商商品编码，`equity_number` = 手机号，`num` 固定 `1`。上游 `orderNo` 存为供应商订单号。
+- 接口参数：接口域名（路径 `/api/...` 写在驱动里）、商户编号（`merchant_no`）、密钥、接入方式（产品编码下单 / 话费任意充，默认产品编码下单）、任意充快慢充（不传 / 快充 / 慢充）；回调地址自动生成（见 4.2）。
+- 两种接入方式，按供应商选，查单、余额、回调两种方式一样（2026-12-09 加任意充）：
+  - 产品编码下单 `/api/order/phone-by-product`：`product_no` = 供应商商品编码，`num` 固定 `1`；
+  - 话费任意充 `/api/order/phone-any`：`amount` = 面值，`isp_name` = 运营商（移动 / 联通 / 电信；广电不传，由上游自己判断），`charge_mode` 按接口参数传快充 / 慢充（不传就不带，不参与签名）。供应商商品编码用不到，但后台必填，随便填（比如面值）。
+- 字段对应：`merchant_order_no` = 提交单号 `attempt_no`，`equity_number` = 手机号；`device_type` 不传。上游 `orderNo` 存为供应商订单号。
 - 签名：去掉 `sign` 按名 ASCII 升序，键值直接相连（空值也参与），末尾拼密钥，md5 小写。回调按收到的全部字段（去掉 `Sign`，区分大小写）验签并核对 `MerchantNo`，通过后回 `success`；响应签名文档没说怎么算，不验。
 - 结果判定：下单只有 `code=1000` 算受理；其他 code（含 `1003` 订单号重复、`1007` 系统繁忙、校验类和表外的码）判失败换下一家；没拿到返回（网络异常、HTTP 出错、返回无法解析）立即转异常并标为人工处理单（见 2.5）（2026-10-15 定：上游有返回、不是成功码就判失败；没拿到返回就转异常）。查单 / 回调 `Success` 成功、`Failure` 失败、其他处理中；查单 `2001` 查不到订单只记录、订单状态不动。
 

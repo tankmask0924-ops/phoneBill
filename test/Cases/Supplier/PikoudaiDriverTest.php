@@ -142,6 +142,41 @@ class PikoudaiDriverTest extends HttpTestCase
         $this->assertStringContainsString('A0001', $result->request);
     }
 
+    public function testRechargeAnyAmountMode()
+    {
+        $config = ['mode' => 'any', 'charge_mode' => '快充'] + self::CONFIG;
+        $this->respond(['code' => 1000, 'message' => '成功', 'sign' => 'x', 'data' => ['orderNo' => '101447915098520817665', 'merchantOrderNo' => 'A0001', 'price' => 98.5]]);
+        $result = $this->driver()->recharge(new RechargeRequest('A0001', '13800138000', 100, 'cucc', '广东', '随便填', $config));
+
+        $this->assertSame(RechargeStatus::Processing, $result->status);
+        $this->assertSame('101447915098520817665', $result->supplierOrderNo);
+        $sent = $this->http->requests[0];
+        $this->assertSame('https://pkd.test/api/order/phone-any', $sent['url']);
+        $payload = $sent['payload'];
+        $this->assertSame(100, $payload['amount']);
+        $this->assertSame('联通', $payload['isp_name']);
+        $this->assertSame('13800138000', $payload['equity_number']);
+        $this->assertSame('快充', $payload['charge_mode']);
+        $this->assertArrayNotHasKey('product_no', $payload);
+        $this->assertArrayNotHasKey('num', $payload);
+        // charge_mode 不参与签名
+        $signed = $payload;
+        unset($signed['charge_mode']);
+        $this->assertSame(PikoudaiDriver::sign($signed, 'pkd_secret'), $payload['sign']);
+        $this->assertNotSame(PikoudaiDriver::sign($payload, 'pkd_secret'), $payload['sign']);
+
+        // 广电不在 isp_name 可选值里：不传，由上游判断；没配快慢充也不传
+        $this->http->requests = [];
+        $this->respond(['code' => 1005, 'message' => '价格配置不正确']);
+        $result = $this->driver()->recharge(new RechargeRequest('A0002', '19200000000', 50, 'cbn', '广东', '随便填', ['mode' => 'any'] + self::CONFIG));
+        $this->assertSame(RechargeStatus::Failed, $result->status);
+        $payload = $this->http->requests[0]['payload'];
+        $this->assertArrayNotHasKey('isp_name', $payload);
+        $this->assertArrayNotHasKey('charge_mode', $payload);
+        $this->assertSame(50, $payload['amount']);
+        $this->assertSame(PikoudaiDriver::sign($payload, 'pkd_secret'), $payload['sign']);
+    }
+
     public function testQueryMapsStatuses()
     {
         $statuses = ['Success' => RechargeStatus::Success, 'Failure' => RechargeStatus::Failed, 'Processing' => RechargeStatus::Processing];

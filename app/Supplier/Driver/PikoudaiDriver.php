@@ -22,9 +22,14 @@ use Psr\Http\Message\ServerRequestInterface;
 use RuntimeException;
 
 /**
- * 皮口袋话费接口，文档见 docs/话费接口.md（产品编码下单、查单、余额、回调，最后是对接方式和待确认事项）。
+ * 皮口袋话费接口，文档见 docs/话费接口.md（产品编码下单、任意充、查单、余额、回调，最后是对接方式和待确认事项），
+ * 上游完整文档 docs/皮口袋虚拟商品分销平台接口文档.md。
  *
- * - merchant_order_no 传提交单号 attempt_no，product_no 传供应商商品编码，equity_number 传手机号，num 固定 1；
+ * - 两种下单方式，供应商接口参数「接入方式」里选，默认产品编码下单：
+ *   - 产品编码下单 /api/order/phone-by-product：product_no 传供应商商品编码，num 固定 1；
+ *   - 话费任意充 /api/order/phone-any：amount 传面值，isp_name 传运营商（移动 / 联通 / 电信，其他不传由上游自己判断），
+ *     charge_mode 按接口参数传快充 / 慢充（不参与签名），供应商商品编码不用；
+ * - merchant_order_no 传提交单号 attempt_no，equity_number 传手机号；
  * - 全部接口 POST JSON；签名：除 sign 外参数按名 ASCII 升序拼 键值键值...（无分隔符，空值也参与），末尾拼密钥，md5 小写；
  * - 下单只有 code=1000 算受理；上游有返回、code 是别的（含 1003 订单号重复、1007 系统繁忙、文档外的码）一律判失败换下一家；
  *   网络异常、HTTP 出错、返回无法解析（没有拿到返回值）按接口异常处理，订单立即转异常人工处理（2026-10-15 定）；
@@ -34,6 +39,20 @@ use RuntimeException;
 class PikoudaiDriver implements SupplierDriverInterface
 {
     private const PATH_RECHARGE = '/api/order/phone-by-product';
+
+    private const PATH_RECHARGE_ANY = '/api/order/phone-any';
+
+    /** 接入方式：任意充（不配或配别的都是产品编码下单） */
+    private const MODE_ANY = 'any';
+
+    /** 任意充的 isp_name 只能传这三个，别的运营商不传，由上游自己判断 */
+    private const ISP_NAMES = [
+        'cmcc' => '移动',
+        'cucc' => '联通',
+        'ctcc' => '电信',
+    ];
+
+    private const CHARGE_MODES = ['快充', '慢充'];
 
     private const PATH_QUERY = '/api/order/getorder';
 
@@ -77,18 +96,43 @@ class PikoudaiDriver implements SupplierDriverInterface
             ['key' => 'api_url', 'label' => '接口域名', 'type' => 'text', 'required' => true, 'placeholder' => 'https://上游域名'],
             ['key' => 'merchant_no', 'label' => '商户编号（merchant_no）', 'type' => 'text', 'required' => true],
             ['key' => 'secret', 'label' => '密钥', 'type' => 'secret', 'required' => true],
+            ['key' => 'mode', 'label' => '接入方式', 'type' => 'select', 'required' => false, 'options' => [
+                ['value' => 'product', 'label' => '产品编码下单（默认，商品编码填上游产品编码）'],
+                ['value' => self::MODE_ANY, 'label' => '话费任意充（按面值下单，商品编码不用）'],
+            ]],
+            ['key' => 'charge_mode', 'label' => '任意充快慢充', 'type' => 'select', 'required' => false, 'options' => [
+                ['value' => 'none', 'label' => '不传'],
+                ['value' => '快充', 'label' => '快充'],
+                ['value' => '慢充', 'label' => '慢充'],
+            ]],
         ];
     }
 
     public function recharge(RechargeRequest $request): RechargeResult
     {
-        [$sent, $response] = $this->call($request->config, self::PATH_RECHARGE, [
-            'merchant_order_no' => $request->attemptNo,
-            'product_no' => $request->externalCode,
-            'num' => 1,
-            'equity_number' => $request->mobile,
-            'notify_url' => $request->config['notify_url'] ?? '',
-        ], 10.0);
+        if (($request->config['mode'] ?? '') === self::MODE_ANY) {
+            $business = [
+                'merchant_order_no' => $request->attemptNo,
+                'amount' => $request->faceValue,
+                'equity_number' => $request->mobile,
+                'notify_url' => $request->config['notify_url'] ?? '',
+            ];
+            if (isset(self::ISP_NAMES[$request->operator])) {
+                $business['isp_name'] = self::ISP_NAMES[$request->operator];
+            }
+            $chargeMode = $request->config['charge_mode'] ?? '';
+            // charge_mode 不参与签名
+            $unsigned = in_array($chargeMode, self::CHARGE_MODES, true) ? ['charge_mode' => $chargeMode] : [];
+            [$sent, $response] = $this->call($request->config, self::PATH_RECHARGE_ANY, $business, 10.0, $unsigned);
+        } else {
+            [$sent, $response] = $this->call($request->config, self::PATH_RECHARGE, [
+                'merchant_order_no' => $request->attemptNo,
+                'product_no' => $request->externalCode,
+                'num' => 1,
+                'equity_number' => $request->mobile,
+                'notify_url' => $request->config['notify_url'] ?? '',
+            ], 10.0);
+        }
         $body = $this->decode($response['body']);
         if ($body === null) {
             // HTTP 出错、返回无法解析：没有拿到返回值，不知道建没建单，转异常人工处理
@@ -212,17 +256,19 @@ class PikoudaiDriver implements SupplierDriverInterface
     }
 
     /**
-     * 带上 merchant_no 和签名发 JSON 请求。
+     * 带上 merchant_no 和签名发 JSON 请求；$unsigned 里的参数照发，但不参与签名。
      *
      * @param array<string, string> $config
      * @param array<string, int|string> $business
+     * @param array<string, string> $unsigned
      * @return array{0: string, 1: array{status: int, body: string}} 实际发送的参数（不含 sign）、响应
      */
-    private function call(array $config, string $path, array $business, float $timeout = 5.0): array
+    private function call(array $config, string $path, array $business, float $timeout = 5.0, array $unsigned = []): array
     {
-        $params = $business + ['merchant_no' => $config['merchant_no'] ?? ''];
+        $signed = $business + ['merchant_no' => $config['merchant_no'] ?? ''];
+        $params = $signed + $unsigned;
         $url = rtrim($config['api_url'] ?? '', '/') . $path;
-        $response = $this->http->postJson($url, $params + ['sign' => self::sign($params, $config['secret'] ?? '')], $timeout);
+        $response = $this->http->postJson($url, $params + ['sign' => self::sign($signed, $config['secret'] ?? '')], $timeout);
 
         return [(string) json_encode($params, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), $response];
     }
