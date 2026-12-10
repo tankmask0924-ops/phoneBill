@@ -127,6 +127,30 @@ export function httpCallLabel(status: number | null | undefined): LabelItem | nu
   return { label: `接口报错（HTTP ${status}）`, type: 'warning' }
 }
 
+/**
+ * 一次查单上游给的结果。处理中分三种：接口不通 / 报错时没拿到上游结果；上游返回了非终态（不带说明）；
+ * 上游的返回没看懂（驱动带了原因说明），驱动为防重复充值都按处理中。
+ */
+export function queryOutcomeLabel(r: { status: string; message: string | null; http_status: number | null; not_found: boolean }): LabelItem {
+  if (r.status === 'success') {
+    return { label: '供应商确认成功', type: 'success' }
+  }
+  if (r.not_found) {
+    return { label: '供应商查不到这笔订单', type: 'danger' }
+  }
+  if (r.status === 'failed') {
+    return { label: '供应商确认失败', type: 'danger' }
+  }
+  const call = httpCallLabel(r.http_status)
+  if (call && call.type !== 'success') {
+    return { label: '没拿到上游结果', type: 'warning' }
+  }
+  if (r.message) {
+    return { label: '没有明确结果', type: 'warning' }
+  }
+  return { label: '供应商返回处理中', type: 'primary' }
+}
+
 /** 通知商户的状态 */
 export const notifyStatusLabels: LabelMap = {
   none: { label: '无需通知', type: 'info' },

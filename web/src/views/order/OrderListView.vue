@@ -16,6 +16,7 @@ import {
   type OrderDetail,
   type OrderFilterOptions,
   type OrderSummary,
+  type QueryAttemptResult,
   type ResubmitSupplier,
   type ResupplyOption,
 } from '@/api/order'
@@ -27,11 +28,13 @@ import {
   cancelSourceLabels,
   cancelStatusLabels,
   httpCallLabel,
+  type LabelItem,
   labelOf,
   notifyStatusLabels,
   operatorLabels,
   orderSourceLabels,
   orderStatusLabels,
+  queryOutcomeLabel,
   toOptions,
 } from '@/utils/labels'
 import { usePermissionStore } from '@/stores/permission'
@@ -244,9 +247,20 @@ async function askRemark(title: string, message: string): Promise<string | null>
   }
 }
 
+// ---- 单笔向供应商查单（详情里点）----
+const queryResultVisible = ref(false)
+const queryResult = ref<{
+  orderNo: string
+  statusBefore: string
+  statusAfter: string
+  next: string
+  rows: (QueryAttemptResult & { supplier_name: string | null; call: LabelItem | null; outcome: LabelItem })[]
+} | null>(null)
+
 /** 查单后告诉管理员供应商返回了什么、订单接下来怎么处理 */
 async function query() {
   acting.value = true
+  const statusBefore = detail.value!.status
   let result
   try {
     result = await orderApi.query(detail.value!.id)
@@ -255,26 +269,7 @@ async function query() {
   } finally {
     acting.value = false
   }
-  const lines = result.query_results.map((r) => {
-    const reason = r.message ? `（${r.message}）` : ''
-    // 已有结果的提交只记录，不改提交和订单
-    const recorded = r.applied ? '' : '，这次提交之前已有结果，只记录'
-    // 先说接口通不通：接口不通 / 报错时上游没给结果，不是供应商在处理
-    const call = httpCallLabel(r.http_status)
-    const prefix = `${r.attempt_no}：${call ? `【${call.label}】` : ''}`
-    if (r.status === 'success') {
-      return `${prefix}供应商确认成功${reason}${recorded}`
-    }
-    if (r.not_found) {
-      return `${prefix}供应商查不到这笔订单${reason}${recorded}`
-    }
-    if (r.status === 'failed') {
-      return `${prefix}供应商确认失败${reason}${recorded}`
-    }
-    const pending = call && call.type !== 'success' ? '没拿到上游结果' : '供应商还没有明确结果'
-    return `${prefix}${pending}${reason}${r.applied ? '，订单状态不变' : recorded}`
-  })
-  lines.push('查单报文可以在「供应商提交」里点开查看')
+  const suppliers = new Map(result.attempts.map((a) => [a.attempt_no, a.supplier_name]))
   let next = ''
   if (!result.query_results.some((r) => r.applied)) {
     next = '订单已经有结果，这次查单只用来核对上游，不改订单。'
@@ -294,11 +289,30 @@ async function query() {
     next = '上游确认失败，已在排队换下一个供应商重新提交，稍后点「刷新」看结果；没有其他供应商可换时会失败退款并通知商户。'
   } else if (result.status === 'abnormal') {
     next = '订单仍是异常，可以稍后再查，或到供应商后台核实后人工处理。'
+  } else if (result.status === 'processing') {
+    next = '订单还在充值中，上游出结果后会自动处理（回调或定时查单），也可以稍后再查。'
   }
-  await ElMessageBox.alert([...lines, next].filter(Boolean).join('\n'), '查单结果', {
-    type: result.status === 'success' ? 'success' : 'info',
-    customStyle: { whiteSpace: 'pre-line' },
-  }).catch(() => undefined)
+  queryResult.value = {
+    orderNo: result.order_no,
+    statusBefore,
+    statusAfter: result.status,
+    next,
+    rows: result.query_results.map((r) => ({
+      ...r,
+      supplier_name: suppliers.get(r.attempt_no) ?? null,
+      call: httpCallLabel(r.http_status),
+      outcome: queryOutcomeLabel(r),
+    })),
+  }
+  queryResultVisible.value = true
+}
+
+/** 查单结果「下一步」提示的颜色 */
+function queryNextType(status: string): 'success' | 'warning' | 'info' | 'error' {
+  if (status === 'success') {
+    return 'success'
+  }
+  return status === 'failed' ? 'error' : status === 'abnormal' || status === 'held' ? 'warning' : 'info'
 }
 
 /** 改失败实际退多少：售后退过的不重复退 */
@@ -397,7 +411,6 @@ async function reverse() {
 const batchQuerying = ref(false)
 const batchQueryVisible = ref(false)
 const batchQueryResult = ref<BatchQueryResult | null>(null)
-const queryStatusLabels: Record<string, string> = { success: '成功', failed: '失败', processing: '处理中' }
 
 async function batchQuery() {
   if (selected.value.length > MAX_BATCH_QUERY) {
@@ -1169,6 +1182,62 @@ onMounted(async () => {
     </div>
   </el-drawer>
 
+  <el-dialog v-model="queryResultVisible" title="查单结果" width="980px">
+    <template v-if="queryResult">
+      <div class="query-result-head">
+        <span class="muted">订单 {{ queryResult.orderNo }}</span>
+        <span>
+          订单状态：<StatusTag :map="orderStatusLabels" :value="queryResult.statusBefore" />
+          <template v-if="queryResult.statusAfter !== queryResult.statusBefore">
+            → <StatusTag :map="orderStatusLabels" :value="queryResult.statusAfter" />
+          </template>
+          <span v-else class="muted">（没变）</span>
+        </span>
+      </div>
+      <el-alert
+        v-if="queryResult.next"
+        :title="queryResult.next"
+        :type="queryNextType(queryResult.statusAfter)"
+        :closable="false"
+        show-icon
+        class="query-result-next"
+      />
+      <el-table :data="queryResult.rows" border size="small">
+        <el-table-column label="供应商" min-width="100">
+          <template #default="{ row }">{{ row.supplier_name ?? '-' }}</template>
+        </el-table-column>
+        <el-table-column prop="attempt_no" label="提交单号" width="200" />
+        <el-table-column label="接口" width="140">
+          <template #default="{ row }">
+            <el-tag v-if="row.call" :type="row.call.type" size="small" disable-transitions>{{ row.call.label }}</el-tag>
+            <span v-else class="muted">-</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="上游结果" width="140">
+          <template #default="{ row }">
+            <el-tag :type="row.outcome.type" size="small" disable-transitions>{{ row.outcome.label }}</el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column label="说明" min-width="180">
+          <template #default="{ row }">
+            <span v-if="row.message" class="query-result-message">{{ row.message }}</span>
+            <span v-else class="muted">-</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="处理" width="115">
+          <template #default="{ row }">
+            <span v-if="row.applied">已按结果处理</span>
+            <span v-else class="muted">已有结果，只记录</span>
+          </template>
+        </el-table-column>
+      </el-table>
+      <p class="muted query-result-tip">查单报文可以在详情的「供应商提交」里点开查看。</p>
+    </template>
+    <template #footer>
+      <el-button type="primary" @click="queryResultVisible = false">知道了</el-button>
+    </template>
+  </el-dialog>
+
   <el-dialog v-model="batchQueryVisible" title="批量查单结果" width="960px">
     <template v-if="batchQueryResult">
       <p class="batch-query-summary">
@@ -1196,7 +1265,7 @@ onMounted(async () => {
             <span v-if="row.error" :class="row.skipped ? 'muted' : 'loss'">{{ row.error }}</span>
             <div v-for="r in row.results" :key="r.attempt_no">
               {{ r.supplier_name ?? '-' }}：
-              <b :class="r.status === 'success' ? 'gain' : r.status === 'failed' ? 'loss' : ''">{{ r.not_found ? '查无此单' : (queryStatusLabels[r.status] ?? r.status) }}</b>
+              <el-tag :type="queryOutcomeLabel(r).type" size="small" disable-transitions>{{ queryOutcomeLabel(r).label }}</el-tag>
               <span v-if="r.message" class="muted"> {{ r.message }}</span>
               <span v-if="httpLabel(r.http_status)" class="loss"> {{ httpLabel(r.http_status) }}</span>
               <span v-if="!r.applied" class="muted">（已有结果，只记录）</span>
@@ -1326,6 +1395,28 @@ onMounted(async () => {
 </template>
 
 <style scoped>
+.query-result-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.query-result-next {
+  margin-bottom: 12px;
+}
+
+.query-result-message {
+  word-break: break-all;
+}
+
+.query-result-tip {
+  margin: 10px 0 0;
+  font-size: 12px;
+}
+
 .batch-query-summary {
   margin: 0 0 8px;
 }

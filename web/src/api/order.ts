@@ -167,6 +167,22 @@ export interface OrderFilterOptions {
 /** 手动回调的结果 */
 export type NotifyResult = 'success' | 'failed'
 
+/**
+ * 一个提交这次查单查到的结果（单笔、批量查单共用）。
+ * status 是 processing 时：message 为空是上游返回了非终态（充值中等），有 message 是没看懂上游的返回（message 是原因）；
+ * applied 为 false 的是已有结果的提交，只记录。
+ */
+export interface QueryAttemptResult {
+  attempt_no: string
+  status: string
+  message: string | null
+  /** 接口通不通：HTTP 状态码，0 = 没拿到响应（连不上、超时） */
+  http_status: number | null
+  /** 上游明确回复查不到这笔订单 */
+  not_found: boolean
+  applied: boolean
+}
+
 /** 批量查单每笔的结果：results 是这笔每个提交查到的；skipped 是没查的（没提交过、订单不存在） */
 export interface BatchQueryItem {
   id: number
@@ -174,15 +190,7 @@ export interface BatchQueryItem {
   mobile: string | null
   status_before: string | null
   status_after: string | null
-  results: {
-    attempt_no: string
-    supplier_name: string | null
-    status: string
-    message: string | null
-    http_status: number | null
-    not_found: boolean
-    applied: boolean
-  }[]
+  results: (QueryAttemptResult & { supplier_name: string | null })[]
   error: string | null
   skipped: boolean
 }
@@ -213,7 +221,7 @@ export const orderApi = {
   detail: (id: number) => http.get<OrderDetail>(`/admin/orders/${id}`),
   /** 人工查单，query_results 是这次每个提交查到的结果；applied 为 false 的是已有结果的提交，只记录 */
   query: (id: number) =>
-    http.post<OrderDetail & { query_results: { attempt_no: string; status: string; message: string | null; http_status: number | null; not_found: boolean; applied: boolean }[] }>(
+    http.post<OrderDetail & { query_results: QueryAttemptResult[] }>(
       `/admin/orders/${id}/query`,
     ),
   confirmSuccess: (id: number, remark: string) => http.post<OrderDetail>(`/admin/orders/${id}/success`, { remark }),
