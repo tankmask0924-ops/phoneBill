@@ -254,8 +254,28 @@ const queryResult = ref<{
   statusBefore: string
   statusAfter: string
   next: string
-  rows: (QueryAttemptResult & { supplier_name: string | null; call: LabelItem | null; outcome: LabelItem })[]
+  rows: (QueryAttemptResult & {
+    supplier_name: string | null
+    call: LabelItem | null
+    outcome: LabelItem
+    /** 这次查单发给上游的请求和上游的返回（查单后记在提交上） */
+    request: string | null
+    response: string | null
+  })[]
 } | null>(null)
+
+/** 报文是 JSON 的按缩进排好，方便看；不是 JSON 的原样显示 */
+function prettyPayload(raw: string | null): string {
+  if (raw === null || raw === '') {
+    return '（无）'
+  }
+  try {
+    const parsed: unknown = JSON.parse(raw)
+    return typeof parsed === 'object' && parsed !== null ? JSON.stringify(parsed, null, 2) : raw
+  } catch {
+    return raw
+  }
+}
 
 /** 查单后告诉管理员供应商返回了什么、订单接下来怎么处理 */
 async function query() {
@@ -269,7 +289,7 @@ async function query() {
   } finally {
     acting.value = false
   }
-  const suppliers = new Map(result.attempts.map((a) => [a.attempt_no, a.supplier_name]))
+  const attempts = new Map(result.attempts.map((a) => [a.attempt_no, a]))
   let next = ''
   if (!result.query_results.some((r) => r.applied)) {
     next = '订单已经有结果，这次查单只用来核对上游，不改订单。'
@@ -299,7 +319,9 @@ async function query() {
     next,
     rows: result.query_results.map((r) => ({
       ...r,
-      supplier_name: suppliers.get(r.attempt_no) ?? null,
+      supplier_name: attempts.get(r.attempt_no)?.supplier_name ?? null,
+      request: attempts.get(r.attempt_no)?.query_request ?? null,
+      response: attempts.get(r.attempt_no)?.query_response ?? null,
       call: httpCallLabel(r.http_status),
       outcome: queryOutcomeLabel(r),
     })),
@@ -1202,12 +1224,26 @@ onMounted(async () => {
         show-icon
         class="query-result-next"
       />
-      <el-table :data="queryResult.rows" border size="small">
+      <el-table :data="queryResult.rows" border size="small" row-key="attempt_no" default-expand-all>
+        <el-table-column type="expand" width="36">
+          <template #default="{ row }">
+            <div class="query-payloads">
+              <div class="query-payload">
+                <div class="query-payload-title">查单请求</div>
+                <pre>{{ prettyPayload(row.request) }}</pre>
+              </div>
+              <div class="query-payload">
+                <div class="query-payload-title">上游返回</div>
+                <pre>{{ prettyPayload(row.response) }}</pre>
+              </div>
+            </div>
+          </template>
+        </el-table-column>
         <el-table-column label="供应商" min-width="100">
           <template #default="{ row }">{{ row.supplier_name ?? '-' }}</template>
         </el-table-column>
-        <el-table-column prop="attempt_no" label="提交单号" width="200" />
-        <el-table-column label="接口" width="140">
+        <el-table-column prop="attempt_no" label="提交单号" width="195" />
+        <el-table-column label="接口" width="155">
           <template #default="{ row }">
             <el-tag v-if="row.call" :type="row.call.type" size="small" disable-transitions>{{ row.call.label }}</el-tag>
             <span v-else class="muted">-</span>
@@ -1218,7 +1254,7 @@ onMounted(async () => {
             <el-tag :type="row.outcome.type" size="small" disable-transitions>{{ row.outcome.label }}</el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="说明" min-width="180">
+        <el-table-column label="说明" min-width="165">
           <template #default="{ row }">
             <span v-if="row.message" class="query-result-message">{{ row.message }}</span>
             <span v-else class="muted">-</span>
@@ -1231,7 +1267,7 @@ onMounted(async () => {
           </template>
         </el-table-column>
       </el-table>
-      <p class="muted query-result-tip">查单报文可以在详情的「供应商提交」里点开查看。</p>
+      <p class="muted query-result-tip">每行下面是这次查单的请求和上游返回，点左边的箭头可以收起；之后也可以在详情的「供应商提交」里点开查看。</p>
     </template>
     <template #footer>
       <el-button type="primary" @click="queryResultVisible = false">知道了</el-button>
@@ -1409,6 +1445,36 @@ onMounted(async () => {
 }
 
 .query-result-message {
+  word-break: break-all;
+}
+
+.query-payloads {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  padding: 4px 12px;
+}
+
+.query-payload {
+  min-width: 0;
+}
+
+.query-payload-title {
+  margin-bottom: 4px;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.query-payload pre {
+  margin: 0;
+  max-height: 220px;
+  overflow: auto;
+  padding: 8px 10px;
+  border-radius: 4px;
+  background: var(--el-fill-color-light);
+  font-size: 12px;
+  line-height: 18px;
+  white-space: pre-wrap;
   word-break: break-all;
 }
 
