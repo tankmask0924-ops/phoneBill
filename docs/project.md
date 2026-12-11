@@ -282,7 +282,7 @@ stateDiagram-v2
 
 ### 4.4.2 省份统计（含按市）
 
-- 每小时整点重算当天，0～3 点顺带重算前一天（`ProvinceStatsCrontab`），也可以用 `stats:province-daily <日期> --days=N` 重算。按「省份 + 运营商 + 最终供应商」存 `province_daily_stats`，同时按「省份 + 市 + 运营商」存 `city_daily_stats`。
+- 每小时整点重算当天，0～3 点顺带重算前一天（`ProvinceStatsCrontab`）；同时核对最近 92 天，统计里未出结果的数量和订单表里实际还没出结果的对不上（超时单后来查到结果、人工处理了异常单等）的日子一起重算（`ProvinceStatsService::staleDates()`）。也可以用 `stats:province-daily <日期> --days=N` 重算。按「省份 + 运营商 + 最终供应商」存 `province_daily_stats`，同时按「省份 + 市 + 运营商」存 `city_daily_stats`。
 - 页面选一天、可按运营商筛，每个省份一行，展开看**各市**和**各供应商**的订单数、成功率、成功金额、利润（2026-10-29 加按市）。
 - 市是**号码归属地**（号段库的城市，携号转网、异地使用的号码仍算开户地），下单时记到 `orders.city`。号段库的城市写法不统一（广州 / 广州市、巴州 / 巴音郭楞蒙古自治州），记到订单上时统一成简称（`App\Enum\City`：去掉市、地区、盟、自治州和民族名，几个简称按对照表转）；号段库本身保留原始写法。海南的号段只标到「海南」，分不出市；几个市共用的号段记成「阜阳/亳州」这样。
 - 加 `orders.city` 之前的订单用 `orders:backfill-city` 按手机号前 7 位查号段库补上（只处理还没记市的，可重复跑），补完再用 `stats:province-daily` 重算历史。查不到号段的订单算「未知」。

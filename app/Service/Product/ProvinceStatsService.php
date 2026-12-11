@@ -26,7 +26,8 @@ use Hyperf\Di\Annotation\Inject;
  * - 成功金额是成功订单的售价（扣商户的钱）合计，利润 = 售价 - 成本；
  * - 同时按「省份 + 市 + 运营商」汇总一份存进 city_daily_stats（订单上的市，见 App\Enum\City），省份统计里展开看各市。
  *
- * 每小时由 StatsCrontab 重算当天；凌晨几点再补算前一天，把晚上下的单的结果算进去。也可以用 stats:province-daily 重算。
+ * 每小时由 ProvinceStatsCrontab 重算当天；凌晨几点再补算前一天，把晚上下的单的结果算进去；之前的日子后来才出结果的，
+ * 由 staleDates() 找出来一起重算。也可以用 stats:province-daily 重算。
  */
 class ProvinceStatsService extends AbstractService
 {
@@ -68,5 +69,24 @@ class ProvinceStatsService extends AbstractService
         $this->cityStatDao->replaceDay($date, $cityRows);
 
         return count($rows);
+    }
+
+    /**
+     * 统计过期的日子：统计时有没出结果的订单，现在订单表里没出结果的数量对不上（后来查单出了结果、人工处理了异常单等）。
+     *
+     * @return list<string> 要重算的日期，从早到晚
+     */
+    public function staleDates(string $from, string $to): array
+    {
+        $actual = $this->orderDao->unfinishedCountByDate("{$from} 00:00:00", "{$to} 23:59:59");
+        $stale = [];
+        foreach ($this->statDao->unfinishedByDate($from, $to) as $date => $unfinished) {
+            if (($actual[$date] ?? 0) !== $unfinished) {
+                $stale[] = $date;
+            }
+        }
+        sort($stale);
+
+        return $stale;
     }
 }

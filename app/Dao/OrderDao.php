@@ -264,6 +264,24 @@ class OrderDao extends AbstractDao
     }
 
     /**
+     * 一段时间内下单、现在还没出结果的订单数，按下单日期分组（走 (status, created_at) 索引）。
+     *
+     * @return array<string, int> 日期 => 未出结果数
+     */
+    public function unfinishedCountByDate(string $from, string $to): array
+    {
+        return $this->newQuery()
+            ->whereIn('status', Order::UNFINISHED)
+            ->whereBetween('created_at', [$from, $to])
+            ->selectRaw('date(created_at) as day, count(*) as total')
+            ->groupBy('day')
+            ->toBase()
+            ->get()
+            ->mapWithKeys(static fn ($row) => [(string) $row->day => (int) $row->total])
+            ->all();
+    }
+
+    /**
      * 这个平台商品还有没有没出结果的订单（等待中、充值中、异常、超时、压单），删除商品前检查。
      */
     public function hasUnfinishedForProduct(int $productId): bool

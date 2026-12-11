@@ -36,6 +36,24 @@ class ProvinceDailyStatDao extends AbstractDao
     }
 
     /**
+     * 一段日期内，每天统计时还没出结果的订单数（只列大于 0 的日子）。
+     *
+     * @return array<string, int> 日期 => 未出结果数
+     */
+    public function unfinishedByDate(string $from, string $to): array
+    {
+        return $this->newQuery()
+            ->whereBetween('stat_date', [$from, $to])
+            ->selectRaw('stat_date, sum(unfinished_count) as unfinished_count')
+            ->groupBy('stat_date')
+            ->havingRaw('sum(unfinished_count) > 0')
+            ->toBase()
+            ->get()
+            ->mapWithKeys(static fn ($row) => [(string) $row->stat_date => (int) $row->unfinished_count])
+            ->all();
+    }
+
+    /**
      * 某一天的全部行，可按运营商筛。
      *
      * @return Collection<int, ProvinceDailyStat>

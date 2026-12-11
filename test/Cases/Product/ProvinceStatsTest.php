@@ -151,6 +151,26 @@ class ProvinceStatsTest extends HttpTestCase
         $this->assertGreaterThanOrEqual(1, $result['missing']);
     }
 
+    public function testFindsDaysWhoseOrdersFinishedAfterTheStats()
+    {
+        $merchant = $this->createMerchant('100.00');
+        $supplierProduct = $this->createSupplierProduct($this->createSupplier(), ['cmcc']);
+        $product = $this->createProduct([$supplierProduct->id => 1]);
+        $timeout = $this->order($merchant, $product, '广东', 'cmcc', Order::STATUS_TIMEOUT, [[$supplierProduct, OrderAttempt::STATUS_PROCESSING]]);
+        $this->order($merchant, $product, '广东', 'cmcc', Order::STATUS_ABNORMAL, []);
+        $this->order($merchant, $product, '广东', 'cmcc', Order::STATUS_SUCCESS, [[$supplierProduct, OrderAttempt::STATUS_SUCCESS]]);
+        $this->stats()->compute(self::DAY);
+        $this->assertSame([], $this->stats()->staleDates(self::DAY, self::DAY), '还没出结果的和统计时一样，不用重算');
+
+        // 超时单后来查到结果
+        Order::where('id', $timeout->id)->update(['status' => Order::STATUS_SUCCESS]);
+        $this->assertSame([self::DAY], $this->stats()->staleDates(self::DAY, self::DAY));
+
+        $this->stats()->compute(self::DAY);
+        $this->assertSame([], $this->stats()->staleDates(self::DAY, self::DAY), '重算后对上了');
+        $this->assertSame(1, (int) ProvinceDailyStat::where('stat_date', self::DAY)->sum('unfinished_count'));
+    }
+
     public function testDayWithNoStats()
     {
         $token = $this->loginAs($this->createAdminWithPermissions(['order.view']));

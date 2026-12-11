@@ -94,7 +94,7 @@ docker exec pb php bin/hyperf.php stats:product-daily 2026-10-05 --days=7   # 20
 docker exec pb php bin/hyperf.php stats:merchant-statement 2026-11-29 --days=7
 ```
 
-省份统计（按省份、运营商、最终供应商的成功率、成功金额、利润）和省份商品统计（供应商换成平台商品）每小时整点重算当天，0～3 点顺带重算前一天，3 点 40 分重算前一天退过售后款的订单的下单日期；手动重算（两个一起算）：
+省份统计（按省份、运营商、最终供应商的成功率、成功金额、利润）和省份商品统计（供应商换成平台商品）每小时整点重算当天，0～3 点顺带重算前一天，同时核对最近 92 天里统计显示「未出结果」的日子，和订单表对不上（后来才出结果）的一起重算；3 点 40 分重算前一天退过售后款的订单的下单日期；手动重算（两个一起算）：
 
 ```bash
 docker exec pb php bin/hyperf.php stats:province-daily                        # 默认今天
