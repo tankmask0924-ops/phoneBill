@@ -13,8 +13,6 @@ declare(strict_types=1);
 namespace App\Controller\OpenApi;
 
 use App\Controller\AbstractController;
-use App\Dao\MerchantDao;
-use App\Dao\OrderDao;
 use App\Exception\OpenApiException;
 use App\Exception\OrderCancelException;
 use App\Middleware\OpenApiAuthMiddleware;
@@ -23,6 +21,7 @@ use App\Model\Order;
 use App\Model\OrderCancel;
 use App\Service\Merchant\MerchantCatalogService;
 use App\Service\Merchant\MerchantRateLimitService;
+use App\Service\OpenApi\OpenApiService;
 use App\Service\Order\OrderCancelService;
 use App\Service\Order\OrderService;
 use Hyperf\Di\Annotation\Inject;
@@ -42,10 +41,7 @@ class OpenApiController extends AbstractController
     protected OrderService $orderService;
 
     #[Inject]
-    protected OrderDao $orderDao;
-
-    #[Inject]
-    protected MerchantDao $merchantDao;
+    protected OpenApiService $openApiService;
 
     #[Inject]
     protected MerchantCatalogService $catalogService;
@@ -103,14 +99,7 @@ class OpenApiController extends AbstractController
     #[GetMapping(path: 'balance')]
     public function balance(): array
     {
-        // 中间件里的商户来自缓存、不带余额，这里查最新的。有授信时 balance 可能是负数，能下多少单看 available_balance
-        $merchant = $this->merchantDao->find($this->merchant()->id);
-
-        return $this->ok([
-            'balance' => $merchant?->balance,
-            'credit_limit' => $merchant?->credit_limit,
-            'available_balance' => $merchant?->availableBalance(),
-        ]);
+        return $this->ok($this->openApiService->balance($this->merchant()));
     }
 
     /**
@@ -122,24 +111,9 @@ class OpenApiController extends AbstractController
         return $this->ok($this->catalogService->openedProducts($this->merchant()));
     }
 
-    /**
-     * 按 order_no 或 merchant_order_no 找当前商户的订单。
-     */
     private function findOrder(): Order
     {
-        $merchant = $this->merchant();
-        $orderNo = (string) ($this->params()['order_no'] ?? '');
-        $merchantOrderNo = (string) ($this->params()['merchant_order_no'] ?? '');
-        $order = match (true) {
-            $orderNo !== '' => $this->orderDao->findByOrderNo($orderNo),
-            $merchantOrderNo !== '' => $this->orderDao->findByMerchantOrderNo($merchant->id, $merchantOrderNo),
-            default => throw new OpenApiException(OpenApiException::INVALID_PARAMS, 'order_no 和 merchant_order_no 至少传一个'),
-        };
-        if ($order === null || $order->merchant_id !== $merchant->id) {
-            throw new OpenApiException(OpenApiException::ORDER_NOT_FOUND, '订单不存在');
-        }
-
-        return $order;
+        return $this->openApiService->findOrder($this->merchant(), $this->params());
     }
 
     private function merchant(): Merchant
