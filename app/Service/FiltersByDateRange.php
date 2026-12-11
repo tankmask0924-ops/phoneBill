@@ -12,6 +12,7 @@ declare(strict_types=1);
 
 namespace App\Service;
 
+use App\Support\DateParam;
 use Hyperf\Database\Model\Builder;
 
 /**
@@ -32,8 +33,8 @@ trait FiltersByDateRange
      */
     private function applyDateRange(Builder $builder, array $query, bool $exactSearch = false, ?int $defaultDays = null, string $column = 'created_at'): void
     {
-        $from = $this->dateParam($query['created_from'] ?? null);
-        $to = $this->dateParam($query['created_to'] ?? null);
+        $from = DateParam::parse($query['created_from'] ?? null);
+        $to = DateParam::parse($query['created_to'] ?? null);
         if ($from === null && ! $exactSearch) {
             $from = date('Y-m-d', strtotime('-' . (($defaultDays ?? $this->defaultRecentDays) - 1) . ' days'));
         }
@@ -43,10 +44,5 @@ trait FiltersByDateRange
         if ($to !== null) {
             $builder->where($column, '<=', $to . ' 23:59:59');
         }
-    }
-
-    private function dateParam(mixed $value): ?string
-    {
-        return is_string($value) && preg_match('/^\d{4}-\d{2}-\d{2}$/', $value) === 1 ? $value : null;
     }
 }

@@ -16,6 +16,7 @@ use App\Dao\MerchantDao;
 use App\Dao\SecurityLogDao;
 use App\Model\SecurityLog;
 use App\Service\AbstractService;
+use App\Support\DateParam;
 use Hyperf\Di\Annotation\Inject;
 
 /**
@@ -50,10 +51,10 @@ class SecurityLogAdminService extends AbstractService
         if (isset($query['merchant_id']) && is_numeric($query['merchant_id'])) {
             $filters['merchant_id'] = (int) $query['merchant_id'];
         }
-        if ($this->isDate($query['created_from'] ?? null)) {
+        if (DateParam::parse($query['created_from'] ?? null) !== null) {
             $filters['created_from'] = $query['created_from'] . ' 00:00:00';
         }
-        if ($this->isDate($query['created_to'] ?? null)) {
+        if (DateParam::parse($query['created_to'] ?? null) !== null) {
             $filters['created_to'] = $query['created_to'] . ' 23:59:59';
         }
 
@@ -78,10 +79,5 @@ class SecurityLogAdminService extends AbstractService
             'page' => $page,
             'per_page' => $perPage,
         ];
-    }
-
-    private function isDate(mixed $value): bool
-    {
-        return is_string($value) && preg_match('/^\d{4}-\d{2}-\d{2}$/', $value) === 1;
     }
 }

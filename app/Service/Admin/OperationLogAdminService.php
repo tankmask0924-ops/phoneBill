@@ -16,6 +16,7 @@ use App\Dao\AdminOperationLogDao;
 use App\Dao\AdminUserDao;
 use App\Model\AdminOperationLog;
 use App\Service\AbstractService;
+use App\Support\DateParam;
 use Hyperf\Di\Annotation\Inject;
 
 /**
@@ -51,10 +52,10 @@ class OperationLogAdminService extends AbstractService
                 $builder->where($field, $query[$field]);
             }
         }
-        if ($this->isDate($query['created_from'] ?? null)) {
+        if (DateParam::parse($query['created_from'] ?? null) !== null) {
             $builder->where('created_at', '>=', $query['created_from'] . ' 00:00:00');
         }
-        if ($this->isDate($query['created_to'] ?? null)) {
+        if (DateParam::parse($query['created_to'] ?? null) !== null) {
             $builder->where('created_at', '<=', $query['created_to'] . ' 23:59:59');
         }
 
@@ -84,10 +85,5 @@ class OperationLogAdminService extends AbstractService
             'page' => $page,
             'per_page' => $perPage,
         ];
-    }
-
-    private function isDate(mixed $value): bool
-    {
-        return is_string($value) && preg_match('/^\d{4}-\d{2}-\d{2}$/', $value) === 1;
     }
 }

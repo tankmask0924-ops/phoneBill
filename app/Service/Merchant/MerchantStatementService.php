@@ -19,6 +19,7 @@ use App\Model\Merchant;
 use App\Model\MerchantBalanceLog;
 use App\Model\MerchantDailyStatement;
 use App\Service\AbstractService;
+use App\Support\DateParam;
 use App\Support\StaleDates;
 use Hyperf\Di\Annotation\Inject;
 use Hyperf\HttpMessage\Exception\HttpException;
@@ -123,8 +124,8 @@ class MerchantStatementService extends AbstractService
     {
         $page = max(1, (int) ($query['page'] ?? 1));
         $perPage = min(self::MAX_PER_PAGE, max(1, (int) ($query['per_page'] ?? 31)));
-        $to = $this->dateParam($query['date_to'] ?? null) ?? date('Y-m-d', strtotime('-1 day'));
-        $from = $this->dateParam($query['date_from'] ?? null) ?? date('Y-m-d', strtotime("{$to} -" . (self::DEFAULT_DAYS - 1) . ' days'));
+        $to = DateParam::parse($query['date_to'] ?? null) ?? date('Y-m-d', strtotime('-1 day'));
+        $from = DateParam::parse($query['date_from'] ?? null) ?? date('Y-m-d', strtotime("{$to} -" . (self::DEFAULT_DAYS - 1) . ' days'));
         if ($from > $to) {
             throw new HttpException(422, '开始日期不能晚于结束日期');
         }
@@ -148,7 +149,7 @@ class MerchantStatementService extends AbstractService
      */
     public function detail(Merchant $merchant, string $date): array
     {
-        $date = $this->dateParam($date) ?? throw new HttpException(422, '日期格式是 Y-m-d');
+        $date = DateParam::parse($date) ?? throw new HttpException(422, '日期格式是 Y-m-d');
         $statement = $this->statementDao->findForMerchant($merchant->id, $date);
         if ($statement === null) {
             throw new HttpException(404, '这天没有对账单');
@@ -235,15 +236,5 @@ class MerchantStatementService extends AbstractService
     private function dayRange(string $date): array
     {
         return [$date . ' 00:00:00', date('Y-m-d', strtotime("{$date} +1 day")) . ' 00:00:00'];
-    }
-
-    private function dateParam(mixed $value): ?string
-    {
-        if (! is_string($value) || preg_match('/^\d{4}-\d{2}-\d{2}$/', $value) !== 1) {
-            return null;
-        }
-        [$y, $m, $d] = array_map('intval', explode('-', $value));
-
-        return checkdate($m, $d, $y) ? $value : null;
     }
 }

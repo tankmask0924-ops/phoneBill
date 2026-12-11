@@ -27,6 +27,7 @@ use App\Model\MerchantPayerAccount;
 use App\Model\Order;
 use App\Service\AbstractService;
 use App\Service\Product\ProductStatsService;
+use App\Support\DateParam;
 use Hyperf\Cache\Annotation\Cacheable;
 use Hyperf\Di\Annotation\Inject;
 use Hyperf\HttpMessage\Exception\HttpException;
@@ -141,8 +142,8 @@ class DashboardAdminService extends AbstractService
      */
     public function stats(array $query): array
     {
-        $to = $this->dateParam($query['date_to'] ?? null) ?? date('Y-m-d');
-        $from = $this->dateParam($query['date_from'] ?? null) ?? date('Y-m-d', strtotime("{$to} -" . (self::STATS_DEFAULT_DAYS - 1) . ' days'));
+        $to = DateParam::parse($query['date_to'] ?? null) ?? date('Y-m-d');
+        $from = DateParam::parse($query['date_from'] ?? null) ?? date('Y-m-d', strtotime("{$to} -" . (self::STATS_DEFAULT_DAYS - 1) . ' days'));
         if ($from > $to) {
             throw new HttpException(422, '开始日期不能晚于结束日期');
         }
@@ -245,10 +246,5 @@ class DashboardAdminService extends AbstractService
         usort($rows, static fn (array $a, array $b) => $b['order_count'] <=> $a['order_count']);
 
         return $rows;
-    }
-
-    private function dateParam(mixed $value): ?string
-    {
-        return is_string($value) && preg_match('/^\d{4}-\d{2}-\d{2}$/', $value) === 1 && strtotime($value) !== false ? $value : null;
     }
 }

@@ -25,6 +25,7 @@ use App\Model\ProvinceDailyStat;
 use App\Model\ProvinceProductDailyStat;
 use App\Service\AbstractService;
 use App\Service\Product\ProductStatsService;
+use App\Support\DateParam;
 use Hyperf\Database\Model\Builder;
 use Hyperf\Di\Annotation\Inject;
 
@@ -119,7 +120,7 @@ class ProductStatsAdminService extends AbstractService
      */
     public function provinces(array $query): array
     {
-        $date = $this->dateParam($query['date'] ?? null) ?? date('Y-m-d');
+        $date = DateParam::parse($query['date'] ?? null) ?? date('Y-m-d');
         $operator = in_array($query['operator'] ?? null, Operator::values(), true) ? $query['operator'] : null;
         $stats = $this->provinceStatDao->forDay($date, $operator);
         $cities = $this->cityRows($date, $operator);
@@ -165,7 +166,7 @@ class ProductStatsAdminService extends AbstractService
      */
     public function provinceProducts(array $query): array
     {
-        $date = $this->dateParam($query['date'] ?? null) ?? date('Y-m-d');
+        $date = DateParam::parse($query['date'] ?? null) ?? date('Y-m-d');
         $operator = in_array($query['operator'] ?? null, Operator::values(), true) ? $query['operator'] : null;
         $stats = $this->provinceProductStatDao->forDay($date, $operator);
         // 含已删除的商品，历史统计照常显示名字
@@ -287,8 +288,8 @@ class ProductStatsAdminService extends AbstractService
      */
     private function applyFilters(Builder $builder, array $query): void
     {
-        $from = $this->dateParam($query['date_from'] ?? null) ?? date('Y-m-d', strtotime('-' . self::DEFAULT_DAYS . ' days'));
-        $to = $this->dateParam($query['date_to'] ?? null);
+        $from = DateParam::parse($query['date_from'] ?? null) ?? date('Y-m-d', strtotime('-' . self::DEFAULT_DAYS . ' days'));
+        $to = DateParam::parse($query['date_to'] ?? null);
         $builder->where('stat_date', '>=', $from);
         if ($to !== null) {
             $builder->where('stat_date', '<=', $to);
@@ -303,10 +304,5 @@ class ProductStatsAdminService extends AbstractService
         if (in_array($query['operator'] ?? null, Operator::values(), true)) {
             $builder->where('operator', $query['operator']);
         }
-    }
-
-    private function dateParam(mixed $value): ?string
-    {
-        return is_string($value) && preg_match('/^\d{4}-\d{2}-\d{2}$/', $value) === 1 ? $value : null;
     }
 }

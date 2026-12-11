@@ -14,6 +14,7 @@ namespace App\Command;
 
 use App\Service\Product\ProvinceProductStatsService;
 use App\Service\Product\ProvinceStatsService;
+use App\Support\DateParam;
 use Hyperf\Command\Annotation\Command;
 use Hyperf\Command\Command as HyperfCommand;
 use Symfony\Component\Console\Input\InputArgument;
@@ -47,7 +48,7 @@ class ProvinceDailyStatsCommand extends HyperfCommand
     {
         $date = (string) ($this->input->getArgument('date') ?? date('Y-m-d'));
         $days = (int) $this->input->getOption('days');
-        if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $date) !== 1 || strtotime($date) === false || $days < 1 || $days > 366) {
+        if (DateParam::parse($date) === null || $days < 1 || $days > 366) {
             $this->error('日期格式是 Y-m-d，--days 在 1 到 366 之间');
 
             return self::FAILURE;
