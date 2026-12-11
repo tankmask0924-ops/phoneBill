@@ -14,44 +14,10 @@ namespace App\Dao;
 
 use App\Model\ProvinceDailyStat;
 use Hyperf\Database\Model\Collection;
-use Hyperf\DbConnection\Db;
 
-class ProvinceDailyStatDao extends AbstractDao
+class ProvinceDailyStatDao extends AbstractDailyStatDao
 {
     protected string $model = ProvinceDailyStat::class;
-
-    /**
-     * 整天替换：重算时先删后插，避免留下已经不存在的组合。
-     *
-     * @param list<array<string, mixed>> $rows
-     */
-    public function replaceDay(string $date, array $rows): void
-    {
-        Db::transaction(function () use ($date, $rows) {
-            $this->newQuery()->where('stat_date', $date)->delete();
-            foreach (array_chunk($rows, 500) as $chunk) {
-                $this->newQuery()->insert($chunk);
-            }
-        });
-    }
-
-    /**
-     * 一段日期内，每天统计时还没出结果的订单数（只列大于 0 的日子）。
-     *
-     * @return array<string, int> 日期 => 未出结果数
-     */
-    public function unfinishedByDate(string $from, string $to): array
-    {
-        return $this->newQuery()
-            ->whereBetween('stat_date', [$from, $to])
-            ->selectRaw('stat_date, sum(unfinished_count) as unfinished_count')
-            ->groupBy('stat_date')
-            ->havingRaw('sum(unfinished_count) > 0')
-            ->toBase()
-            ->get()
-            ->mapWithKeys(static fn ($row) => [(string) $row->stat_date => (int) $row->unfinished_count])
-            ->all();
-    }
 
     /**
      * 某一天的全部行，可按运营商筛。

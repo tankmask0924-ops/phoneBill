@@ -14,26 +14,10 @@ namespace App\Dao;
 
 use App\Model\CityDailyStat;
 use Hyperf\Database\Model\Collection;
-use Hyperf\DbConnection\Db;
 
-class CityDailyStatDao extends AbstractDao
+class CityDailyStatDao extends AbstractDailyStatDao
 {
     protected string $model = CityDailyStat::class;
-
-    /**
-     * 整天替换：重算时先删后插，避免留下已经不存在的组合。
-     *
-     * @param list<array<string, mixed>> $rows
-     */
-    public function replaceDay(string $date, array $rows): void
-    {
-        Db::transaction(function () use ($date, $rows) {
-            $this->newQuery()->where('stat_date', $date)->delete();
-            foreach (array_chunk($rows, 500) as $chunk) {
-                $this->newQuery()->insert($chunk);
-            }
-        });
-    }
 
     /**
      * 某一天的全部行，可按运营商筛。
