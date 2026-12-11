@@ -30,11 +30,11 @@ use Hyperf\Di\Annotation\Inject;
  */
 class MerchantConsumptionService extends AbstractService
 {
-    #[Inject]
-    protected MerchantDao $merchantDao;
-
     /** 没出结果的单最多让结转等这么多天 */
     public const HOLD_DAYS = 31;
+
+    #[Inject]
+    protected MerchantDao $merchantDao;
 
     #[Inject]
     protected OrderDao $orderDao;
