@@ -84,5 +84,5 @@ npm --prefix web run build          # vue-tsc + vite build，产物在 dist/
 
 ## 打包与部署
 
-- 「打包」= `release/` 下的 `server.tar.gz`（`git archive --prefix=phoneBill/ HEAD`，不含 `web`、`merchant-web`）、`admin.tar.gz`、`merchant.tar.gz`（构建后的 dist，顶层目录 `yhylhf/`、`merchant/`）。`release/` 已忽略。nginx 配置见 `deploy/nginx/`。
+- 「打包」= `release/` 下的 `server.tar.gz`（`git archive --prefix=phoneBill/ HEAD`，不含 `web`、`merchant-web`、测试代码 `test/`、`phpunit.xml.dist`）、`admin.tar.gz`、`merchant.tar.gz`（构建后的 dist，顶层目录 `yhylhf/`、`merchant/`）。`release/` 已忽略。nginx 配置见 `deploy/nginx/`。
 - 部署要点（`.env` 必填项、`TRUSTED_PROXIES` 等）见 README「部署要点」；新增配置项要同步 `.env.example`（填占位值）。
