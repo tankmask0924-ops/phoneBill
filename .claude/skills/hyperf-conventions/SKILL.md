@@ -132,6 +132,8 @@ protected function setUp(): void
 
 改完代码先按改动范围判断：只跑相关测试文件，还是跑全量（`composer test`，约 1～2 分钟）。改了 PHP 代码都要跑 `composer analyse`（很快）。
 
+改了下单、订单处理、资金、开放接口、供应商回调、订单 / 流水列表这些主流程的代码，全量测试通过后再跑一次冒烟测试 `docker exec pb composer smoke -- --password=本机管理员密码`（[test/Smoke/open-api-smoke.php](test/Smoke/open-api-smoke.php)）：对着运行中的服务走真实 HTTP 请求，要先重启让代码生效。
+
 **只跑相关测试文件**：改动只影响一个模块，其他地方用不到。
 
 - 新接或修改某一家供应商驱动，只动了 `app/Supplier/Driver/XxxDriver.php`：跑 `test/Cases/Supplier/XxxDriverTest.php`

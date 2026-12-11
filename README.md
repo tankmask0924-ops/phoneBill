@@ -57,6 +57,7 @@ docker exec pb php bin/hyperf.php admin:unlock --username=admin   # 解封密码
 docker exec pb php bin/hyperf.php admin:set-mobile --username=admin --mobile=13800000000   # 设置管理员手机号，登录验证码发到这里（见 docs/project.md 8.2）
 docker compose restart                                 # 改完代码后重启生效（Swoole 常驻内存）
 docker exec pb composer test                           # 全部测试
+docker exec pb composer smoke -- --password=本机管理员密码   # 开放接口下单冒烟测试（对着运行中的服务走真实请求，见 test/Smoke/open-api-smoke.php）
 docker exec pb composer analyse                        # 静态分析
 ```
 

@@ -15,6 +15,7 @@ docker compose up -d                                   # 启动
 docker compose restart                                 # 改完 PHP 代码必须重启（Swoole 常驻内存）
 docker exec pb rm -rf runtime/container                # 加了新类 / 注解 / 改了依赖注入后，先清再重启
 docker exec pb composer test                           # 全部测试（1～2 分钟）
+docker exec pb composer smoke -- --password=本机管理员密码   # 开放接口下单冒烟测试：建临时数据、走真实 HTTP、跑完自己清理（只在本机 Docker 里跑）
 docker exec pb vendor/bin/co-phpunit --prepend test/bootstrap.php -c phpunit.xml.dist test/Cases/Xxx/XxxTest.php   # 单个测试文件
 docker exec pb composer analyse                        # phpstan，改了 PHP 都要跑
 docker exec pb vendor/bin/php-cs-fixer fix <files> --config=.php-cs-fixer.php   # 只格式化改动的文件
