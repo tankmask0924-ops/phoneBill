@@ -26,7 +26,6 @@ use App\Model\ProvinceProductDailyStat;
 use App\Service\AbstractService;
 use App\Service\Product\ProductStatsService;
 use App\Support\DateParam;
-use Hyperf\Database\Model\Builder;
 use Hyperf\Di\Annotation\Inject;
 
 /**
@@ -66,15 +65,7 @@ class ProductStatsAdminService extends AbstractService
         $page = max(1, (int) ($query['page'] ?? 1));
         $perPage = min(self::MAX_PER_PAGE, max(1, (int) ($query['per_page'] ?? 20)));
 
-        $builder = $this->statDao->newQuery();
-        $this->applyFilters($builder, $query);
-
-        $total = (clone $builder)->count();
-        $summary = (clone $builder)
-            ->selectRaw('sum(order_count) as order_count, sum(success_count) as success_count, sum(failed_count) as failed_count, sum(unfinished_count) as unfinished_count, sum(total_duration) as total_duration')
-            ->toBase()
-            ->first();
-        $stats = $builder->orderByDesc('stat_date')->orderBy('product_id')->orderBy('operator')->forPage($page, $perPage)->get();
+        [$stats, $total, $summary] = $this->statDao->listFiltered($this->filters($query), $page, $perPage);
         // 含已删除的商品，历史统计照常显示名字
         $products = $this->productDao->findManyWithTrashed($stats->pluck('product_id')->unique()->values()->all());
 
@@ -284,25 +275,29 @@ class ProductStatsAdminService extends AbstractService
     }
 
     /**
-     * @param array<string, mixed> $query
+     * 请求里的筛选条件转成 ProductDailyStatDao::listFiltered() 的筛选值。没选开始日期时默认最近 DEFAULT_DAYS 天。
+     *
+     * @param array<string, mixed> $query date_from / date_to / product_id / keyword（商品名称或编码，含已删除的）/ operator
+     * @return array<string, mixed>
      */
-    private function applyFilters(Builder $builder, array $query): void
+    private function filters(array $query): array
     {
-        $from = DateParam::parse($query['date_from'] ?? null) ?? date('Y-m-d', strtotime('-' . self::DEFAULT_DAYS . ' days'));
+        $filters = ['date_from' => DateParam::parse($query['date_from'] ?? null) ?? date('Y-m-d', strtotime('-' . self::DEFAULT_DAYS . ' days'))];
         $to = DateParam::parse($query['date_to'] ?? null);
-        $builder->where('stat_date', '>=', $from);
         if ($to !== null) {
-            $builder->where('stat_date', '<=', $to);
+            $filters['date_to'] = $to;
         }
         if (isset($query['product_id']) && is_numeric($query['product_id'])) {
-            $builder->where('product_id', (int) $query['product_id']);
+            $filters['product_id'] = (int) $query['product_id'];
         }
         $keyword = trim((string) ($query['keyword'] ?? ''));
         if ($keyword !== '') {
-            $builder->whereIn('product_id', $this->productDao->idsMatchingWithTrashed($keyword));
+            $filters['product_ids'] = $this->productDao->idsMatchingWithTrashed($keyword);
         }
         if (in_array($query['operator'] ?? null, Operator::values(), true)) {
-            $builder->where('operator', $query['operator']);
+            $filters['operator'] = $query['operator'];
         }
+
+        return $filters;
     }
 }

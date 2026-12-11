@@ -13,7 +13,6 @@ declare(strict_types=1);
 namespace App\Service;
 
 use App\Support\DateParam;
-use Hyperf\Database\Model\Builder;
 
 /**
  * 订单、流水这类大表的列表按 created_at 筛日期范围（created_from / created_to，格式 Y-m-d）。
@@ -26,23 +25,28 @@ trait FiltersByDateRange
     private int $defaultRecentDays = 7;
 
     /**
+     * 请求里的 created_from / created_to 转成 Dao 筛选用的时间（Y-m-d H:i:s），没有的不带。
+     *
      * @param array<string, mixed> $query
      * @param bool $exactSearch 是否按单号、手机号等精确条件查找（这时不加默认范围）
      * @param null|int $defaultDays 默认查最近几天（含今天，1 = 当天），不传是 7 天
-     * @param string $column 按哪个时间字段筛
+     * @return array{created_from?: string, created_to?: string}
      */
-    private function applyDateRange(Builder $builder, array $query, bool $exactSearch = false, ?int $defaultDays = null, string $column = 'created_at'): void
+    private function dateRangeFilters(array $query, bool $exactSearch = false, ?int $defaultDays = null): array
     {
         $from = DateParam::parse($query['created_from'] ?? null);
         $to = DateParam::parse($query['created_to'] ?? null);
         if ($from === null && ! $exactSearch) {
             $from = date('Y-m-d', strtotime('-' . (($defaultDays ?? $this->defaultRecentDays) - 1) . ' days'));
         }
+        $filters = [];
         if ($from !== null) {
-            $builder->where($column, '>=', $from . ' 00:00:00');
+            $filters['created_from'] = $from . ' 00:00:00';
         }
         if ($to !== null) {
-            $builder->where($column, '<=', $to . ' 23:59:59');
+            $filters['created_to'] = $to . ' 23:59:59';
         }
+
+        return $filters;
     }
 }

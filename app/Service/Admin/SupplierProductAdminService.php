@@ -96,40 +96,35 @@ class SupplierProductAdminService extends AbstractService
         $page = max(1, (int) ($query['page'] ?? 1));
         $perPage = min(self::MAX_PER_PAGE, max(1, (int) ($query['per_page'] ?? 15)));
 
-        $builder = $this->supplierProductDao->newQuery();
+        $filters = [];
         $keyword = trim((string) ($query['keyword'] ?? ''));
         if ($keyword !== '') {
-            $builder->where(fn ($q) => $q->where('name', 'like', "%{$keyword}%")->orWhere('external_code', 'like', "%{$keyword}%"));
+            $filters['keyword'] = $keyword;
         }
         foreach (['supplier_id', 'face_value'] as $field) {
             if (isset($query[$field]) && is_numeric($query[$field])) {
-                $builder->where($field, (int) $query[$field]);
+                $filters[$field] = (int) $query[$field];
             }
         }
         if (in_array($query['status'] ?? null, ['active', 'disabled'], true)) {
-            $builder->where('status', $query['status']);
+            $filters['status'] = $query['status'];
         }
         if (is_string($query['operator'] ?? null) && Operator::tryFrom($query['operator']) !== null) {
-            $builder->whereIn('id', fn ($q) => $q->select('supplier_product_id')->from('supplier_product_operators')->where('operator', $query['operator']));
+            $filters['operator'] = $query['operator'];
         }
         // 按省份筛：覆盖了这个省份的（含「全国」）
         if (is_string($query['province'] ?? null) && Province::isValid($query['province'])) {
-            $builder->whereIn('id', fn ($q) => $q->select('supplier_product_id')->from('supplier_product_provinces')->whereIn('province', [$query['province'], Province::ALL]));
+            $filters['province'] = $query['province'];
         }
         // 是否全国：1 只看覆盖全国的，0 只看按省份覆盖的
         if (in_array($query['nationwide'] ?? null, ['0', '1'], true)) {
-            $nationwide = fn ($q) => $q->select('supplier_product_id')->from('supplier_product_provinces')->where('province', Province::ALL);
-            $query['nationwide'] === '1' ? $builder->whereIn('id', $nationwide) : $builder->whereNotIn('id', $nationwide);
+            $filters['nationwide'] = $query['nationwide'] === '1';
         }
-
-        $total = (clone $builder)->count();
         // 按成本价排序（asc / desc），不传按供应商、面值
         if (in_array($query['cost_sort'] ?? null, ['asc', 'desc'], true)) {
-            $builder->orderBy('cost_price', $query['cost_sort']);
-        } else {
-            $builder->orderBy('supplier_id')->orderBy('face_value');
+            $filters['cost_sort'] = $query['cost_sort'];
         }
-        $products = $builder->orderBy('id')->forPage($page, $perPage)->get();
+        [$products, $total] = $this->supplierProductDao->paginateFiltered($filters, $page, $perPage);
 
         return [
             'data' => $this->formatMany($products->all()),

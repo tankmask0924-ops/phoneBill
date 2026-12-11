@@ -12,8 +12,10 @@ declare(strict_types=1);
 
 namespace App\Service\MerchantPortal;
 
+use App\Dao\MerchantBalanceLogDao;
 use App\Dao\MerchantDao;
 use App\Dao\MerchantExportDao;
+use App\Dao\OrderDao;
 use App\Enum\Operator;
 use App\Model\Merchant;
 use App\Model\MerchantBalanceLog;
@@ -33,7 +35,7 @@ use Throwable;
  *
  * - 文件存在服务器本地 runtime/exports/{商户 id}/{日期}/ 下，保留 KEEP_DAYS 天，过期由 MerchantExportCleanupCrontab 连记录一起删；
  * - 一个商户同时最多 MAX_PENDING 个生成中的任务，一次最多 MAX_ROWS 行；
- * - 筛选和列表完全一致（MerchantPortalService::filteredOrders() / filteredBalanceLogs()），只能导出自己的数据。
+ * - 筛选和列表完全一致（MerchantPortalService::orderFilters() / balanceLogFilters()），只能导出自己的数据。
  */
 class MerchantExportService extends AbstractService
 {
@@ -78,6 +80,12 @@ class MerchantExportService extends AbstractService
     protected MerchantPortalService $portalService;
 
     #[Inject]
+    protected OrderDao $orderDao;
+
+    #[Inject]
+    protected MerchantBalanceLogDao $balanceLogDao;
+
+    #[Inject]
     protected ExportDispatcher $dispatcher;
 
     #[Inject]
@@ -119,12 +127,10 @@ class MerchantExportService extends AbstractService
     {
         $page = max(1, (int) ($query['page'] ?? 1));
         $perPage = min(self::MAX_PER_PAGE, max(1, (int) ($query['per_page'] ?? 20)));
-        $builder = $this->exportDao->newQuery()->where('merchant_id', $merchant->id);
-        $total = (clone $builder)->count();
+        [$exports, $total] = $this->exportDao->paginateForMerchant($merchant->id, $page, $perPage);
 
         return [
-            'data' => $builder->orderByDesc('id')->forPage($page, $perPage)->get()
-                ->map(fn (MerchantExport $e) => $this->format($e))->values()->all(),
+            'data' => $exports->map(fn (MerchantExport $e) => $this->format($e))->values()->all(),
             'total' => $total,
             'page' => $page,
             'per_page' => $perPage,
@@ -242,10 +248,12 @@ class MerchantExportService extends AbstractService
      */
     private function write(Merchant $merchant, MerchantExport $export, string $path): int
     {
-        $builder = $export->type === MerchantExport::TYPE_ORDERS
-            ? $this->portalService->filteredOrders($merchant, $export->filters)
-            : $this->portalService->filteredBalanceLogs($merchant, $export->filters);
-        if ((clone $builder)->count() > self::MAX_ROWS) {
+        $isOrders = $export->type === MerchantExport::TYPE_ORDERS;
+        $filters = $isOrders
+            ? $this->portalService->orderFilters($merchant, $export->filters)
+            : $this->portalService->balanceLogFilters($merchant, $export->filters);
+        $count = $isOrders ? $this->orderDao->countFiltered($filters) : $this->balanceLogDao->countFiltered($filters);
+        if ($count > self::MAX_ROWS) {
             throw new HttpException(422, '超过 ' . self::MAX_ROWS . ' 条，请缩小时间范围后重新导出');
         }
 
@@ -261,9 +269,9 @@ class MerchantExportService extends AbstractService
             // 带 BOM，Excel 才认得 UTF-8 中文
             fwrite($out, "\xEF\xBB\xBF");
             $rows = 0;
-            if ($export->type === MerchantExport::TYPE_ORDERS) {
+            if ($isOrders) {
                 $this->putRow($out, ['平台订单号', '商户订单号', '来源', '批次号', '商品', '手机号', '运营商', '省份', '面值', '扣款金额', '售后退款', '状态', '失败原因', '下单时间', '完成时间', '耗时（秒）']);
-                $builder->chunkByIdDesc(self::CHUNK, function (Collection $orders) use ($out, &$rows) {
+                $this->orderDao->chunkFiltered($filters, self::CHUNK, function (Collection $orders) use ($out, &$rows) {
                     $presented = $this->portalService->presentOrders($orders->all());
                     foreach ($presented as $o) {
                         $this->putRow($out, $this->orderRow($o));
@@ -272,7 +280,7 @@ class MerchantExportService extends AbstractService
                 });
             } else {
                 $this->putRow($out, ['时间', '类型', '金额', '变动后余额', '平台订单号', '商户订单号', '手机号', '备注']);
-                $builder->chunkByIdDesc(self::CHUNK, function (Collection $logs) use ($merchant, $out, &$rows) {
+                $this->balanceLogDao->chunkFiltered($filters, self::CHUNK, function (Collection $logs) use ($merchant, $out, &$rows) {
                     foreach ($this->portalService->presentBalanceLogs($merchant, $logs->all()) as $l) {
                         $this->putRow($out, [
                             $l['created_at'], self::BALANCE_TYPE_LABELS[$l['type']] ?? $l['type'], $l['amount'], $l['balance_after'],

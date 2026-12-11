@@ -164,14 +164,13 @@ class MerchantFundingService extends AbstractService
     {
         $page = max(1, (int) ($query['page'] ?? 1));
         $perPage = min(self::MAX_PER_PAGE, max(1, (int) ($query['per_page'] ?? 20)));
-        $builder = $this->requestDao->newQuery()->where('merchant_id', $merchant->id);
+        $filters = ['merchant_id' => $merchant->id];
         $status = $query['status'] ?? null;
         if (in_array($status, [MerchantFundingRequest::STATUS_PENDING, MerchantFundingRequest::STATUS_APPROVED, MerchantFundingRequest::STATUS_REJECTED], true)) {
-            $builder->where('status', $status);
+            $filters['status'] = $status;
         }
-        $this->applyDateRange($builder, $query, $status === MerchantFundingRequest::STATUS_PENDING);
-        $total = (clone $builder)->count();
-        $rows = $builder->orderByDesc('id')->forPage($page, $perPage)->get();
+        $filters += $this->dateRangeFilters($query, $status === MerchantFundingRequest::STATUS_PENDING);
+        [$rows, $total] = $this->requestDao->paginateFiltered($filters, $page, $perPage);
 
         return [
             'data' => $rows->map(fn (MerchantFundingRequest $r) => $this->formatRequest($r, false))->values()->all(),

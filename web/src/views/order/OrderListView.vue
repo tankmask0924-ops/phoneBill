@@ -73,7 +73,7 @@ function defaultDates(): [string, string] | null {
 }
 
 /**
- * 没改过的默认日期：按单号、批次号、手机号查时不带，交给后端按不限日期查（见 OrderAdminService::filtered()）。
+ * 没改过的默认日期：按单号、批次号、手机号查时不带，交给后端按不限日期查（见 OrderAdminService::filters()）。
  * 按状态查照样只查日期框里的范围，和统计一致；要看以前的就改日期或清空日期框（清空后查未完成状态不限日期）。
  */
 const initialDates = ref(defaultDates())

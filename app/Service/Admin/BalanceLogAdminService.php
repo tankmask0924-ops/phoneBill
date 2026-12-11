@@ -19,7 +19,6 @@ use App\Dao\OrderDao;
 use App\Model\MerchantBalanceLog;
 use App\Service\AbstractService;
 use App\Service\FiltersByDateRange;
-use Hyperf\Database\Model\Builder;
 use Hyperf\Database\Model\Collection;
 use Hyperf\Di\Annotation\Inject;
 use Hyperf\HttpMessage\Exception\HttpException;
@@ -58,19 +57,17 @@ class BalanceLogAdminService extends AbstractService
     protected OrderDao $orderDao;
 
     /**
-     * @param array<string, mixed> $query 见 filtered()
+     * @param array<string, mixed> $query 见 filters()
      * @return array{data: list<array<string, mixed>>, total: int, page: int, per_page: int}
      */
     public function list(array $query): array
     {
         $page = max(1, (int) ($query['page'] ?? 1));
         $perPage = min(self::MAX_PER_PAGE, max(1, (int) ($query['per_page'] ?? 20)));
-        $builder = $this->filtered($query);
-
-        $total = (clone $builder)->count();
+        [$logs, $total] = $this->balanceLogDao->paginateFiltered($this->filters($query), $page, $perPage);
 
         return [
-            'data' => $this->formatMany($builder->orderByDesc('id')->forPage($page, $perPage)->get()),
+            'data' => $this->formatMany($logs),
             'total' => $total,
             'page' => $page,
             'per_page' => $perPage,
@@ -80,12 +77,12 @@ class BalanceLogAdminService extends AbstractService
     /**
      * 按列表的筛选条件导出 CSV（Excel 能直接打开），最多 MAX_EXPORT 行，分批查避免一次载入全部流水。
      *
-     * @param array<string, mixed> $query 见 filtered()
+     * @param array<string, mixed> $query 见 filters()
      */
     public function exportCsv(array $query): string
     {
-        $builder = $this->filtered($query);
-        if ((clone $builder)->count() > self::MAX_EXPORT) {
+        $filters = $this->filters($query);
+        if ($this->balanceLogDao->countFiltered($filters) > self::MAX_EXPORT) {
             throw new HttpException(422, '一次最多导出 ' . self::MAX_EXPORT . ' 条，请选定商户或缩小时间范围');
         }
 
@@ -93,7 +90,7 @@ class BalanceLogAdminService extends AbstractService
         // 带 BOM，Excel 才认得 UTF-8 中文
         fwrite($out, "\xEF\xBB\xBF");
         fputcsv($out, ['时间', '商户', '类型', '金额', '变动后余额', '平台订单号', '手机号', '备注', '操作人'], ',', '"', '');
-        $builder->chunkByIdDesc(self::EXPORT_CHUNK, function (Collection $logs) use ($out) {
+        $this->balanceLogDao->chunkFiltered($filters, self::EXPORT_CHUNK, function (Collection $logs) use ($out) {
             foreach ($this->formatMany($logs) as $l) {
                 fputcsv($out, [
                     $l['created_at'], $l['merchant_name'] ?? '', self::TYPE_LABELS[$l['type']] ?? $l['type'], $l['amount'], $l['balance_after'],
@@ -111,26 +108,28 @@ class BalanceLogAdminService extends AbstractService
     }
 
     /**
+     * 请求里的筛选条件转成 MerchantBalanceLogDao 的筛选值。按订单查时不加默认日期范围。
+     *
      * @param array<string, mixed> $query merchant_id / type / order_id / order_no / created_from / created_to
+     * @return array<string, mixed>
      */
-    private function filtered(array $query): Builder
+    private function filters(array $query): array
     {
-        $builder = $this->balanceLogDao->newQuery();
-        $exactSearch = (isset($query['order_id']) && is_numeric($query['order_id'])) || (is_string($query['order_no'] ?? null) && $query['order_no'] !== '');
-        if (is_string($query['order_no'] ?? null) && $query['order_no'] !== '') {
-            $builder->where('order_id', $this->orderDao->findByOrderNo($query['order_no'])?->id ?? 0);
+        $filters = [];
+        $orderNo = is_string($query['order_no'] ?? null) ? $query['order_no'] : '';
+        if ($orderNo !== '') {
+            $filters['order_ids'] = [$this->orderDao->findByOrderNo($orderNo)?->id ?? 0];
         }
         foreach (['merchant_id', 'order_id'] as $field) {
             if (isset($query[$field]) && is_numeric($query[$field])) {
-                $builder->where($field, (int) $query[$field]);
+                $filters[$field] = (int) $query[$field];
             }
         }
         if (in_array($query['type'] ?? null, array_keys(self::TYPE_LABELS), true)) {
-            $builder->where('type', $query['type']);
+            $filters['type'] = $query['type'];
         }
-        $this->applyDateRange($builder, $query, $exactSearch);
 
-        return $builder;
+        return $filters + $this->dateRangeFilters($query, isset($filters['order_id']) || $orderNo !== '');
     }
 
     /**

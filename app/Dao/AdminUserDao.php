@@ -14,6 +14,7 @@ namespace App\Dao;
 
 use App\Dao\Concerns\CountsLoginFailures;
 use App\Model\AdminUser;
+use Hyperf\Database\Model\Collection;
 
 class AdminUserDao extends AbstractDao
 {
@@ -83,5 +84,22 @@ class AdminUserDao extends AbstractDao
     public function lockActiveCountInRoleExcept(int $roleId, int $exceptId): int
     {
         return $this->newQuery()->where('role_id', $roleId)->where('status', 'active')->where('id', '!=', $exceptId)->lockForUpdate()->count();
+    }
+
+    /**
+     * 后台账号列表一页，按 id 排。
+     *
+     * @param array<string, mixed> $filters keyword（账号或姓名，模糊）/ role_id / status
+     * @return array{0: Collection<int, AdminUser>, 1: int} 这一页、总条数
+     */
+    public function paginateFiltered(array $filters, int $page, int $perPage): array
+    {
+        $builder = $this->whereEach($this->newQuery(), $filters, ['role_id', 'status']);
+        if (isset($filters['keyword'])) {
+            $keyword = $filters['keyword'];
+            $builder->where(static fn ($q) => $q->where('username', 'like', "%{$keyword}%")->orWhere('real_name', 'like', "%{$keyword}%"));
+        }
+
+        return $this->paginateQuery($builder->orderBy('id'), $page, $perPage);
     }
 }

@@ -33,7 +33,6 @@ use App\Service\FiltersByDateRange;
 use App\Service\FiltersByMobiles;
 use App\Service\Product\ProductStatsService;
 use Carbon\CarbonInterface;
-use Hyperf\Database\Model\Builder;
 use Hyperf\Di\Annotation\Inject;
 use Hyperf\HttpMessage\Exception\HttpException;
 
@@ -101,42 +100,27 @@ class OrderAdminService extends AbstractService
     /**
      * 汇总单独一个接口（summary()）：要逐行读金额，数据量大时比查一页慢得多，不能拖住列表。
      *
-     * @param array<string, mixed> $query 见 filtered()
+     * @param array<string, mixed> $query 见 filters()
      * @return array{data: list<array<string, mixed>>, total: int, page: int, per_page: int}
      */
     public function list(array $query): array
     {
         $page = max(1, (int) ($query['page'] ?? 1));
         $perPage = min(self::MAX_PER_PAGE, max(1, (int) ($query['per_page'] ?? 20)));
-        $builder = $this->filtered($query);
+        [$orders, $total] = $this->orderDao->paginateFiltered($this->filters($query), $page, $perPage);
 
-        $total = (clone $builder)->count();
-        $orders = $builder->orderByDesc('id')->forPage($page, $perPage)->get()->all();
-
-        return ['data' => $this->formatMany($orders), 'total' => $total, 'page' => $page, 'per_page' => $perPage];
+        return ['data' => $this->formatMany($orders->all()), 'total' => $total, 'page' => $page, 'per_page' => $perPage];
     }
 
     /**
      * 当前筛选条件下全部订单（不只是这一页）的汇总：成功率 = 成功 /（成功 + 失败），成本、利润、扣款合计和平均耗时只算成功的订单。
      *
-     * @param array<string, mixed> $query 见 filtered()，和列表用同样的筛选条件
+     * @param array<string, mixed> $query 见 filters()，和列表用同样的筛选条件
      * @return array{order_count: int, success_count: int, failed_count: int, processing_count: int, abnormal_count: int, timeout_count: int, held_count: int, success_rate: null|string, amount: string, cost: string, profit: string, after_sale_refund: string, avg_duration: null|int}
      */
     public function summary(array $query): array
     {
-        $row = $this->filtered($query)->selectRaw(
-            "count(*) as order_count,
-            coalesce(sum(status = 'success'), 0) as success_count,
-            coalesce(sum(status = 'failed'), 0) as failed_count,
-            coalesce(sum(status = 'abnormal'), 0) as abnormal_count,
-            coalesce(sum(status = 'timeout'), 0) as timeout_count,
-            coalesce(sum(status = 'held'), 0) as held_count,
-            coalesce(sum(case when status = 'success' then sale_price end), 0) as amount,
-            coalesce(sum(case when status = 'success' then cost_price end), 0) as cost,
-            coalesce(sum(case when status = 'success' then profit end), 0) as profit,
-            coalesce(sum(case when status = 'success' then after_sale_refund end), 0) as after_sale_refund,
-            avg(case when status = 'success' and finished_at is not null then timestampdiff(second, created_at, finished_at) end) as avg_duration"
-        )->toBase()->first();
+        $row = $this->orderDao->adminSummary($this->filters($query));
         $orders = (int) $row->order_count;
         $success = (int) $row->success_count;
         $failed = (int) $row->failed_count;
@@ -166,11 +150,11 @@ class OrderAdminService extends AbstractService
      */
     public function exportCsv(array $query): string
     {
-        $builder = $this->filtered($query);
-        if ((clone $builder)->count() > self::MAX_EXPORT) {
+        $filters = $this->filters($query);
+        if ($this->orderDao->countFiltered($filters) > self::MAX_EXPORT) {
             throw new HttpException(422, '一次最多导出 ' . self::MAX_EXPORT . ' 条，请缩小时间范围');
         }
-        $rows = $this->formatMany($builder->orderByDesc('id')->get()->all());
+        $rows = $this->formatMany($this->orderDao->allFiltered($filters));
 
         $statusLabels = ['pending' => '充值中', 'processing' => '充值中', 'abnormal' => '异常', 'timeout' => '超时', 'held' => '等待处理', 'success' => '成功', 'failed' => '失败'];
         $lines = [['平台订单号', '商户订单号', '来源', '批次号', '商户', '商品', '手机号', '运营商', '省份', '市', '面值', '扣款金额', '成本', '利润', '售后退款', '供应商', '状态', '失败原因', '下单时间', '完成时间', '耗时（秒）']];
@@ -270,56 +254,56 @@ class OrderAdminService extends AbstractService
     }
 
     /**
-     * 没传日期、也不是按单号 / 手机号 / 未完成状态查时，默认只查当天（见 FiltersByDateRange）。
+     * 请求里的筛选条件转成 OrderDao::filteredQuery() 的筛选值，不合法的不带。
+     * 没传日期、也不是按单号 / 手机号 / 批次号 / 未完成状态 / 撤单查时，默认只查当天（见 FiltersByDateRange）。
      *
      * @param array<string, mixed> $query merchant_id / supplier_id / product_id / face_value / status / operator / province / keyword（平台 / 商户订单号或提交单号）/ batch_no（批次号，精确匹配）/ source（api / batch）/ cancel（1 只看申请过撤单的）/ cancel_status（cancelling / cancelled / rejected，配合 cancel）
      *                                    / mobile（可多个，见 FiltersByMobiles）/ created_from / created_to
+     * @return array<string, mixed>
      */
-    private function filtered(array $query): Builder
+    private function filters(array $query): array
     {
-        $builder = $this->orderDao->newQuery();
+        $filters = [];
         foreach (['merchant_id', 'supplier_id', 'product_id', 'face_value'] as $field) {
             if (isset($query[$field]) && is_numeric($query[$field])) {
-                $builder->where($field, (int) $query[$field]);
+                $filters[$field] = (int) $query[$field];
             }
         }
         if (in_array($query['status'] ?? null, self::STATUSES, true)) {
-            $builder->where('status', $query['status']);
+            $filters['status'] = $query['status'];
         }
         if (is_string($query['operator'] ?? null) && Operator::tryFrom($query['operator']) !== null) {
-            $builder->where('operator', $query['operator']);
+            $filters['operator'] = $query['operator'];
         }
         if (is_string($query['province'] ?? null) && Province::isValid($query['province'])) {
-            $builder->where('province', $query['province']);
+            $filters['province'] = $query['province'];
         }
         $keyword = trim((string) ($query['keyword'] ?? ''));
         if ($keyword !== '') {
             // 提交单号 = 平台订单号 + 两位序号，供应商那边看到的是它，也能搜
-            $attemptOrderId = $this->attemptDao->orderIdForAttemptNo($keyword);
-            $builder->where(fn ($q) => $q->where('order_no', $keyword)->orWhere('merchant_order_no', $keyword)
-                ->when($attemptOrderId !== null, fn ($q) => $q->orWhere('id', $attemptOrderId)));
+            $filters['keyword'] = $keyword;
+            $filters['keyword_order_id'] = $this->attemptDao->orderIdForAttemptNo($keyword);
         }
         $batchNo = trim(is_string($query['batch_no'] ?? null) ? $query['batch_no'] : '');
         if ($batchNo !== '') {
-            $builder->where('batch_no', $batchNo);
+            $filters['batch_no'] = $batchNo;
         }
         if (in_array($query['source'] ?? null, Order::SOURCES, true)) {
-            $builder->where('source', $query['source']);
+            $filters['source'] = $query['source'];
         }
         // 撤单订单页：申请过撤单的，可再按撤单状态筛
         $cancelled = in_array($query['cancel'] ?? null, [1, '1', true, 'true'], true);
         if ($cancelled) {
-            $builder->whereNotNull('cancel_requested_at');
+            $filters['cancel_requested'] = true;
             if (in_array($query['cancel_status'] ?? null, [Order::CANCEL_CANCELLING, Order::CANCEL_CANCELLED, Order::CANCEL_REJECTED], true)) {
-                $builder->where('cancel_status', $query['cancel_status']);
+                $filters['cancel_status'] = $query['cancel_status'];
             }
         }
-        $byMobile = $this->applyMobileFilter($builder, $query['mobile'] ?? null);
+        $filters['mobiles'] = $this->mobileFilter($query['mobile'] ?? null);
         // 未完成的订单（尤其是异常、等待处理订单）不管多久都要能看到，数量也少，不加默认时间范围
         $unfinished = in_array($query['status'] ?? null, Order::UNFINISHED, true);
-        $this->applyDateRange($builder, $query, $keyword !== '' || $batchNo !== '' || $byMobile || $unfinished || $cancelled, 1);
 
-        return $builder;
+        return $filters + $this->dateRangeFilters($query, $keyword !== '' || $batchNo !== '' || $filters['mobiles'] !== null || $unfinished || $cancelled, 1);
     }
 
     /**

@@ -105,23 +105,20 @@ class ProductAdminService extends AbstractService
         $page = max(1, (int) ($query['page'] ?? 1));
         $perPage = min(self::MAX_PER_PAGE, max(1, (int) ($query['per_page'] ?? 15)));
 
-        $builder = $this->productDao->newQuery();
+        $filters = [];
         $keyword = trim((string) ($query['keyword'] ?? ''));
         if ($keyword !== '') {
-            $builder->where(fn ($q) => $q->where('name', 'like', "%{$keyword}%")->orWhere('code', 'like', "%{$keyword}%"));
+            $filters['keyword'] = $keyword;
         }
-        if (isset($query['category_id']) && is_numeric($query['category_id'])) {
-            $builder->where('category_id', (int) $query['category_id']);
-        }
-        if (isset($query['face_value']) && is_numeric($query['face_value'])) {
-            $builder->where('face_value', (int) $query['face_value']);
+        foreach (['category_id', 'face_value'] as $field) {
+            if (isset($query[$field]) && is_numeric($query[$field])) {
+                $filters[$field] = (int) $query[$field];
+            }
         }
         if (in_array($query['status'] ?? null, ['active', 'disabled'], true)) {
-            $builder->where('status', $query['status']);
+            $filters['status'] = $query['status'];
         }
-
-        $total = (clone $builder)->count();
-        $products = $builder->orderBy('face_value')->orderBy('id')->forPage($page, $perPage)->get();
+        [$products, $total] = $this->productDao->paginateFiltered($filters, $page, $perPage);
 
         return [
             'data' => $this->formatMany($products->all()),

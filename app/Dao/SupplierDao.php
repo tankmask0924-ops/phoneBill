@@ -13,6 +13,7 @@ declare(strict_types=1);
 namespace App\Dao;
 
 use App\Model\Supplier;
+use Hyperf\Database\Model\Collection;
 
 class SupplierDao extends AbstractDao
 {
@@ -69,5 +70,22 @@ class SupplierDao extends AbstractDao
     public function findByNameWithTrashed(string $name, ?int $exceptId = null): ?Supplier
     {
         return $this->newQuery()->withTrashed()->where('name', $name)->when($exceptId !== null, static fn ($q) => $q->where('id', '!=', $exceptId))->first();
+    }
+
+    /**
+     * 供应商列表一页，按 id 排。
+     *
+     * @param array<string, mixed> $filters keyword（名称或编码，模糊）/ status
+     * @return array{0: Collection<int, Supplier>, 1: int} 这一页、总条数
+     */
+    public function paginateFiltered(array $filters, int $page, int $perPage): array
+    {
+        $builder = $this->whereEach($this->newQuery(), $filters, ['status']);
+        if (isset($filters['keyword'])) {
+            $keyword = $filters['keyword'];
+            $builder->where(static fn ($q) => $q->where('name', 'like', "%{$keyword}%")->orWhere('code', 'like', "%{$keyword}%"));
+        }
+
+        return $this->paginateQuery($builder->orderBy('id'), $page, $perPage);
     }
 }

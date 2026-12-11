@@ -12,12 +12,15 @@ declare(strict_types=1);
 
 namespace App\Dao;
 
+use App\Dao\Concerns\FiltersLists;
 use App\Model\AdminOperationLog;
 use Hyperf\Context\Context;
 use Hyperf\Database\Model\Collection;
 
 class AdminOperationLogDao extends AbstractDao
 {
+    use FiltersLists;
+
     public const RECORDED_CONTEXT_KEY = 'admin_operation_log.recorded';
 
     protected string $model = AdminOperationLog::class;
@@ -66,5 +69,19 @@ class AdminOperationLogDao extends AbstractDao
             ->where('target_id', $targetId)
             ->orderBy('id')
             ->get();
+    }
+
+    /**
+     * 操作日志列表一页，新的在前。
+     *
+     * @param array<string, mixed> $filters admin_user_id / target_id / module / action / target_type、created_from / created_to（Y-m-d H:i:s）
+     * @return array{0: Collection<int, AdminOperationLog>, 1: int} 这一页、总条数
+     */
+    public function paginateFiltered(array $filters, int $page, int $perPage): array
+    {
+        $builder = $this->whereEach($this->newQuery(), $filters, ['admin_user_id', 'target_id', 'module', 'action', 'target_type']);
+        $this->whereCreatedBetween($builder, $filters);
+
+        return $this->paginateQuery($builder->orderByDesc('id'), $page, $perPage);
     }
 }

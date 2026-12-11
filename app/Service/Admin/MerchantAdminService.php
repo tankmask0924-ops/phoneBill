@@ -98,17 +98,7 @@ class MerchantAdminService extends AbstractService
         $page = max(1, (int) ($query['page'] ?? 1));
         $perPage = min(self::MAX_PER_PAGE, max(1, (int) ($query['per_page'] ?? 15)));
 
-        $builder = $this->merchantDao->newQuery();
-        $keyword = trim((string) ($query['keyword'] ?? ''));
-        if ($keyword !== '') {
-            $builder->where(fn ($q) => $q->where('name', 'like', "%{$keyword}%")->orWhere('app_key', $keyword));
-        }
-        if (in_array($query['status'] ?? null, ['active', 'disabled'], true)) {
-            $builder->where('status', $query['status']);
-        }
-
-        $total = (clone $builder)->count();
-        $merchants = $builder->orderByDesc('id')->forPage($page, $perPage)->get();
+        [$merchants, $total] = $this->merchantDao->paginateFiltered($this->keywordAndStatusFilters($query), $page, $perPage);
         $productCounts = $this->merchantProductDao->activeCountsByMerchant($merchants->pluck('id')->all());
         $consumption = $this->consumptionService->totals($merchants);
 
@@ -405,5 +395,25 @@ class MerchantAdminService extends AbstractService
             'created_at' => $merchant->created_at?->toDateTimeString(),
             'updated_at' => $merchant->updated_at?->toDateTimeString(),
         ];
+    }
+
+    /**
+     * 列表的 keyword / status（active、disabled）筛选值。
+     *
+     * @param array<string, mixed> $query
+     * @return array{keyword?: string, status?: string}
+     */
+    private function keywordAndStatusFilters(array $query): array
+    {
+        $filters = [];
+        $keyword = trim((string) ($query['keyword'] ?? ''));
+        if ($keyword !== '') {
+            $filters['keyword'] = $keyword;
+        }
+        if (in_array($query['status'] ?? null, ['active', 'disabled'], true)) {
+            $filters['status'] = $query['status'];
+        }
+
+        return $filters;
     }
 }

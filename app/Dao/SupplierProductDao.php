@@ -12,6 +12,7 @@ declare(strict_types=1);
 
 namespace App\Dao;
 
+use App\Enum\Province;
 use App\Model\SupplierProduct;
 use Hyperf\Database\Model\Collection;
 use Hyperf\DbConnection\Db;
@@ -146,5 +147,40 @@ class SupplierProductDao extends AbstractDao
     public function forFaceValue(int $faceValue): Collection
     {
         return $this->newQuery()->where('face_value', $faceValue)->orderBy('supplier_id')->orderBy('id')->get();
+    }
+
+    /**
+     * 供应商商品列表一页。按成本价排（cost_sort 为 asc / desc 时），否则按供应商、面值，最后按 id。
+     *
+     * @param array<string, mixed> $filters keyword（名称或上游编码，模糊）/ supplier_id / face_value / status / operator（支持这个运营商）/
+     *                                      province（覆盖这个省份，含「全国」）/ nationwide（true 只看覆盖全国的，false 只看按省份覆盖的）/ cost_sort
+     * @return array{0: Collection<int, SupplierProduct>, 1: int} 这一页、总条数
+     */
+    public function paginateFiltered(array $filters, int $page, int $perPage): array
+    {
+        $builder = $this->whereEach($this->newQuery(), $filters, ['supplier_id', 'face_value', 'status']);
+        if (isset($filters['keyword'])) {
+            $keyword = $filters['keyword'];
+            $builder->where(static fn ($q) => $q->where('name', 'like', "%{$keyword}%")->orWhere('external_code', 'like', "%{$keyword}%"));
+        }
+        if (isset($filters['operator'])) {
+            $operator = $filters['operator'];
+            $builder->whereIn('id', static fn ($q) => $q->select('supplier_product_id')->from('supplier_product_operators')->where('operator', $operator));
+        }
+        if (isset($filters['province'])) {
+            $provinces = [$filters['province'], Province::ALL];
+            $builder->whereIn('id', static fn ($q) => $q->select('supplier_product_id')->from('supplier_product_provinces')->whereIn('province', $provinces));
+        }
+        if (isset($filters['nationwide'])) {
+            $nationwide = static fn ($q) => $q->select('supplier_product_id')->from('supplier_product_provinces')->where('province', Province::ALL);
+            $filters['nationwide'] ? $builder->whereIn('id', $nationwide) : $builder->whereNotIn('id', $nationwide);
+        }
+        if (isset($filters['cost_sort'])) {
+            $builder->orderBy('cost_price', $filters['cost_sort']);
+        } else {
+            $builder->orderBy('supplier_id')->orderBy('face_value');
+        }
+
+        return $this->paginateQuery($builder->orderBy('id'), $page, $perPage);
     }
 }

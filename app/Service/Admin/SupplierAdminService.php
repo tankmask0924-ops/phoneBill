@@ -94,17 +94,7 @@ class SupplierAdminService extends AbstractService
         $page = max(1, (int) ($query['page'] ?? 1));
         $perPage = min(self::MAX_PER_PAGE, max(1, (int) ($query['per_page'] ?? 15)));
 
-        $builder = $this->supplierDao->newQuery();
-        $keyword = trim((string) ($query['keyword'] ?? ''));
-        if ($keyword !== '') {
-            $builder->where(fn ($q) => $q->where('name', 'like', "%{$keyword}%")->orWhere('code', 'like', "%{$keyword}%"));
-        }
-        if (in_array($query['status'] ?? null, ['active', 'disabled'], true)) {
-            $builder->where('status', $query['status']);
-        }
-
-        $total = (clone $builder)->count();
-        $suppliers = $builder->orderBy('id')->forPage($page, $perPage)->get();
+        [$suppliers, $total] = $this->supplierDao->paginateFiltered($this->keywordAndStatusFilters($query), $page, $perPage);
         $ids = $suppliers->pluck('id')->all();
         $productCounts = $this->supplierProductDao->countsBySupplier($ids);
 
@@ -395,5 +385,25 @@ class SupplierAdminService extends AbstractService
             'created_at' => $supplier->created_at?->toDateTimeString(),
             'updated_at' => $supplier->updated_at?->toDateTimeString(),
         ];
+    }
+
+    /**
+     * 列表的 keyword / status（active、disabled）筛选值。
+     *
+     * @param array<string, mixed> $query
+     * @return array{keyword?: string, status?: string}
+     */
+    private function keywordAndStatusFilters(array $query): array
+    {
+        $filters = [];
+        $keyword = trim((string) ($query['keyword'] ?? ''));
+        if ($keyword !== '') {
+            $filters['keyword'] = $keyword;
+        }
+        if (in_array($query['status'] ?? null, ['active', 'disabled'], true)) {
+            $filters['status'] = $query['status'];
+        }
+
+        return $filters;
     }
 }

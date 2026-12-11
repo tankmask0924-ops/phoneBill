@@ -56,14 +56,8 @@ class BlacklistAdminService extends AbstractService
         $page = max(1, (int) ($query['page'] ?? 1));
         $perPage = min(self::MAX_PER_PAGE, max(1, (int) ($query['per_page'] ?? 20)));
 
-        $builder = $this->blacklistDao->newQuery();
         $mobile = trim((string) ($query['mobile'] ?? ''));
-        if ($mobile !== '' && ctype_digit($mobile)) {
-            $builder->where('mobile', 'like', "{$mobile}%");
-        }
-
-        $total = (clone $builder)->count();
-        $rows = $builder->orderByDesc('id')->forPage($page, $perPage)->get();
+        [$rows, $total] = $this->blacklistDao->paginateFiltered($mobile !== '' && ctype_digit($mobile) ? ['mobile_prefix' => $mobile] : [], $page, $perPage);
         $admins = $this->adminUserDao->realNames($rows->pluck('admin_user_id')->filter()->unique()->values()->all());
 
         return [

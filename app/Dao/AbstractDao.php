@@ -112,4 +112,33 @@ abstract class AbstractDao
     {
         return $ids === [] ? 0 : $this->newQuery()->whereIn('id', $ids)->count();
     }
+
+    /**
+     * 列表分页：先数总条数，再取这一页（排序由 $builder 带好）。
+     *
+     * @return array{0: Collection<int, Model>, 1: int} 这一页、总条数
+     */
+    protected function paginateQuery(Builder $builder, int $page, int $perPage): array
+    {
+        $total = (clone $builder)->count();
+
+        return [$builder->forPage($page, $perPage)->get(), $total];
+    }
+
+    /**
+     * 列表筛选里「字段等于某值」的条件：$fields 里在 $filters 中有值的都加上。
+     *
+     * @param array<string, mixed> $filters
+     * @param list<string> $fields
+     */
+    protected function whereEach(Builder $builder, array $filters, array $fields): Builder
+    {
+        foreach ($fields as $field) {
+            if (isset($filters[$field])) {
+                $builder->where($field, $filters[$field]);
+            }
+        }
+
+        return $builder;
+    }
 }

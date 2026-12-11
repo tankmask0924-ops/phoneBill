@@ -41,26 +41,24 @@ class OperationLogAdminService extends AbstractService
         $page = max(1, (int) ($query['page'] ?? 1));
         $perPage = min(self::MAX_PER_PAGE, max(1, (int) ($query['per_page'] ?? 20)));
 
-        $builder = $this->operationLogDao->newQuery();
+        $filters = [];
         foreach (['admin_user_id', 'target_id'] as $field) {
             if (isset($query[$field]) && is_numeric($query[$field])) {
-                $builder->where($field, (int) $query[$field]);
+                $filters[$field] = (int) $query[$field];
             }
         }
         foreach (['module', 'action', 'target_type'] as $field) {
             if (is_string($query[$field] ?? null) && $query[$field] !== '') {
-                $builder->where($field, $query[$field]);
+                $filters[$field] = $query[$field];
             }
         }
         if (DateParam::parse($query['created_from'] ?? null) !== null) {
-            $builder->where('created_at', '>=', $query['created_from'] . ' 00:00:00');
+            $filters['created_from'] = $query['created_from'] . ' 00:00:00';
         }
         if (DateParam::parse($query['created_to'] ?? null) !== null) {
-            $builder->where('created_at', '<=', $query['created_to'] . ' 23:59:59');
+            $filters['created_to'] = $query['created_to'] . ' 23:59:59';
         }
-
-        $total = (clone $builder)->count();
-        $logs = $builder->orderByDesc('id')->forPage($page, $perPage)->get();
+        [$logs, $total] = $this->operationLogDao->paginateFiltered($filters, $page, $perPage);
         $admins = $this->adminUserDao->keyedById($logs->pluck('admin_user_id')->filter()->unique()->values()->all(), ['id', 'username', 'real_name']);
 
         return [

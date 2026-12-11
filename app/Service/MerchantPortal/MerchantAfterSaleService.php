@@ -98,28 +98,23 @@ class MerchantAfterSaleService extends AbstractService
     {
         $page = max(1, (int) ($query['page'] ?? 1));
         $perPage = min(self::MAX_PER_PAGE, max(1, (int) ($query['per_page'] ?? 20)));
-        $builder = $this->afterSaleDao->newQuery()->where('merchant_id', $merchant->id);
+        $filters = ['merchant_id' => $merchant->id, 'mobiles' => $this->mobileFilter($query['mobile'] ?? null)];
         $keyword = trim(is_string($query['keyword'] ?? null) ? $query['keyword'] : '');
         if ($keyword !== '') {
-            $builder->where(static fn ($q) => $q->where('order_no', $keyword)->orWhere('merchant_order_no', $keyword)
-                ->when(ctype_digit($keyword) && strlen($keyword) < 12, static fn ($q) => $q->orWhere('id', (int) $keyword)));
+            $filters['keyword'] = $keyword;
         }
-        $this->applyMobileFilter($builder, $query['mobile'] ?? null);
         if (isset($query['category_id']) && is_numeric($query['category_id'])) {
-            $builder->where('category_id', (int) $query['category_id']);
+            $filters['category_id'] = (int) $query['category_id'];
         }
         if (in_array($query['unread'] ?? null, [1, '1', true, 'true'], true)) {
-            $builder->where('merchant_unread', true);
+            $filters['merchant_unread'] = true;
         }
-        $this->applyDateRange($builder, $query, true);
-        $counts = $this->afterSaleDao->statusCounts($builder);
         $status = in_array($query['status'] ?? null, AfterSale::STATUSES, true) ? $query['status'] : null;
-        if ($status !== null) {
-            $builder->where('status', $status);
-        }
+        // 商户后台都是最新的在前
+        [$rows, $counts] = $this->afterSaleDao->listFiltered($filters + $this->dateRangeFilters($query, true), $status, $page, $perPage, false);
 
         return [
-            'data' => $builder->orderByDesc('id')->forPage($page, $perPage)->get()->map(fn (AfterSale $s) => $this->format($s))->values()->all(),
+            'data' => array_map(fn (AfterSale $s) => $this->format($s), $rows),
             'total' => $counts[$status ?? 'all'],
             'page' => $page,
             'per_page' => $perPage,

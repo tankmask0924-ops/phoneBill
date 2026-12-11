@@ -12,13 +12,27 @@ declare(strict_types=1);
 
 namespace App\Dao;
 
+use App\Dao\Concerns\FiltersLists;
 use App\Model\Order;
 use App\Model\OrderAttempt;
+use Hyperf\Database\Model\Builder;
 use Hyperf\Database\Model\Collection;
 use Hyperf\DbConnection\Db;
 
 class OrderDao extends AbstractDao
 {
+    use FiltersLists;
+
+    /** 商户看到的状态 → 实际的订单状态（人工处理单手动回调之前，成功、失败也算处理中，见 whereMerchantStatus()） */
+    public const MERCHANT_STATUSES = [
+        'processing' => Order::UNFINISHED,
+        'success' => [Order::STATUS_SUCCESS],
+        'failed' => [Order::STATUS_FAILED],
+    ];
+
+    /** 商户看得到结果的订单：不是人工处理单，或者已经手动回调过 */
+    private const MERCHANT_VISIBLE = '(manual_only = 0 or manual_notified_at is not null)';
+
     protected string $model = Order::class;
 
     public function find(int $id): ?Order
@@ -572,5 +586,162 @@ class OrderDao extends AbstractDao
     public function statusesByIds(array $ids): array
     {
         return $ids === [] ? [] : $this->newQuery()->whereIn('id', $ids)->pluck('status', 'id')->all();
+    }
+
+    /**
+     * 订单列表（管理后台、商户后台）一页，新的在前。
+     *
+     * @param array<string, mixed> $filters 见 filteredQuery()
+     * @return array{0: Collection<int, Order>, 1: int} 这一页、总条数
+     */
+    public function paginateFiltered(array $filters, int $page, int $perPage): array
+    {
+        return $this->paginateQuery($this->filteredQuery($filters)->orderByDesc('id'), $page, $perPage);
+    }
+
+    /**
+     * @param array<string, mixed> $filters 见 filteredQuery()
+     */
+    public function countFiltered(array $filters): int
+    {
+        return $this->filteredQuery($filters)->count();
+    }
+
+    /**
+     * 筛选出的全部订单，新的在前（管理后台导出，条数由调用方先限制）。
+     *
+     * @param array<string, mixed> $filters 见 filteredQuery()
+     * @return list<Order>
+     */
+    public function allFiltered(array $filters): array
+    {
+        return $this->filteredQuery($filters)->orderByDesc('id')->get()->all();
+    }
+
+    /**
+     * 筛选出的订单按 id 从大到小分批处理（商户后台导出）。
+     *
+     * @param array<string, mixed> $filters 见 filteredQuery()
+     * @param callable(Collection<int, Order>): mixed $callback
+     */
+    public function chunkFiltered(array $filters, int $size, callable $callback): void
+    {
+        $this->filteredQuery($filters)->chunkByIdDesc($size, $callback);
+    }
+
+    /**
+     * 管理后台订单汇总（按实际状态）：各状态订单数，成功订单的扣款、成本、利润、售后退款合计和平均耗时（秒）。
+     *
+     * @param array<string, mixed> $filters 见 filteredQuery()
+     * @return object{order_count: int|string, success_count: int|string, failed_count: int|string, abnormal_count: int|string, timeout_count: int|string, held_count: int|string, amount: string, cost: string, profit: string, after_sale_refund: string, avg_duration: null|float|string}
+     */
+    public function adminSummary(array $filters): object
+    {
+        return $this->filteredQuery($filters)->selectRaw(
+            "count(*) as order_count,
+            coalesce(sum(status = 'success'), 0) as success_count,
+            coalesce(sum(status = 'failed'), 0) as failed_count,
+            coalesce(sum(status = 'abnormal'), 0) as abnormal_count,
+            coalesce(sum(status = 'timeout'), 0) as timeout_count,
+            coalesce(sum(status = 'held'), 0) as held_count,
+            coalesce(sum(case when status = 'success' then sale_price end), 0) as amount,
+            coalesce(sum(case when status = 'success' then cost_price end), 0) as cost,
+            coalesce(sum(case when status = 'success' then profit end), 0) as profit,
+            coalesce(sum(case when status = 'success' then after_sale_refund end), 0) as after_sale_refund,
+            avg(case when status = 'success' and finished_at is not null then timestampdiff(second, created_at, finished_at) end) as avg_duration"
+        )->toBase()->first();
+    }
+
+    /**
+     * 商户后台订单汇总（按商户看到的状态）：订单数、成功数、失败数，成功订单的扣款合计和平均耗时（秒）。
+     *
+     * @param array<string, mixed> $filters 见 filteredQuery()
+     * @return object{order_count: int|string, success_count: int|string, failed_count: int|string, amount: string, avg_duration: null|float|string}
+     */
+    public function merchantSummary(array $filters): object
+    {
+        $visible = self::MERCHANT_VISIBLE;
+
+        return $this->filteredQuery($filters)->selectRaw(
+            "count(*) as order_count,
+            coalesce(sum(status = 'success' and {$visible}), 0) as success_count,
+            coalesce(sum(status = 'failed' and {$visible}), 0) as failed_count,
+            coalesce(sum(case when status = 'success' and {$visible} then sale_price end), 0) as amount,
+            avg(case when status = 'success' and {$visible} and finished_at is not null then timestampdiff(second, created_at, finished_at) end) as avg_duration"
+        )->toBase()->first();
+    }
+
+    /**
+     * 商户后台首页：$since 之后下单的订单数，按商户看到的状态分的处理中、成功、失败数和成功金额。
+     *
+     * @return array{order_count: int, processing_count: int, success_count: int, failed_count: int, success_amount: string}
+     */
+    public function merchantTodayStats(int $merchantId, string $since): array
+    {
+        $base = fn () => $this->newQuery()->where('merchant_id', $merchantId)->where('created_at', '>=', $since);
+
+        return [
+            'order_count' => $base()->count(),
+            'processing_count' => $this->whereMerchantStatus($base(), 'processing')->count(),
+            'success_count' => $this->whereMerchantStatus($base(), 'success')->count(),
+            'failed_count' => $this->whereMerchantStatus($base(), 'failed')->count(),
+            'success_amount' => bcadd((string) ($this->whereMerchantStatus($base(), 'success')->sum('sale_price') ?? '0'), '0', 2),
+        ];
+    }
+
+    /**
+     * 订单列表的筛选，值由 Service 从请求里解析好（不合法的不带）：
+     * merchant_id / supplier_id / product_id / face_value（int）、product_ids（list<int>，按分类筛时）、
+     * status（实际状态）/ merchant_status（商户看到的状态，见 MERCHANT_STATUSES）、operator / province / source / batch_no、
+     * keyword（平台或商户订单号）+ keyword_order_id（提交单号对应的订单）、cancel_requested（true 只看申请过撤单的）+ cancel_status、
+     * mobiles（见 FiltersLists::whereMobiles()）、created_from / created_to（Y-m-d H:i:s）。
+     *
+     * @param array<string, mixed> $filters
+     */
+    private function filteredQuery(array $filters): Builder
+    {
+        $builder = $this->newQuery();
+        foreach (['merchant_id', 'supplier_id', 'product_id', 'face_value', 'status', 'operator', 'province', 'source', 'batch_no'] as $field) {
+            if (isset($filters[$field])) {
+                $builder->where($field, $filters[$field]);
+            }
+        }
+        if (isset($filters['product_ids'])) {
+            $builder->whereIn('product_id', $filters['product_ids']);
+        }
+        if (isset($filters['merchant_status'])) {
+            $this->whereMerchantStatus($builder, $filters['merchant_status']);
+        }
+        if (isset($filters['keyword'])) {
+            $keyword = $filters['keyword'];
+            $attemptOrderId = $filters['keyword_order_id'] ?? null;
+            $builder->where(static fn ($q) => $q->where('order_no', $keyword)->orWhere('merchant_order_no', $keyword)
+                ->when($attemptOrderId !== null, static fn ($q) => $q->orWhere('id', $attemptOrderId)));
+        }
+        if (! empty($filters['cancel_requested'])) {
+            $builder->whereNotNull('cancel_requested_at');
+            if (isset($filters['cancel_status'])) {
+                $builder->where('cancel_status', $filters['cancel_status']);
+            }
+        }
+        $this->whereMobiles($builder, $filters['mobiles'] ?? null);
+        $this->whereCreatedBetween($builder, $filters);
+
+        return $builder;
+    }
+
+    /**
+     * 按商户看到的状态筛，和 Order::resultVisibleToMerchant() 一致：人工处理单手动回调之前算处理中。
+     */
+    private function whereMerchantStatus(Builder $builder, string $status): Builder
+    {
+        $hidden = static fn ($q) => $q->where('manual_only', true)->whereNull('manual_notified_at');
+        if ($status === 'processing') {
+            return $builder->where(static fn ($q) => $q->whereIn('status', self::MERCHANT_STATUSES['processing'])
+                ->orWhere(static fn ($q) => $hidden($q->whereIn('status', [Order::STATUS_SUCCESS, Order::STATUS_FAILED]))));
+        }
+
+        return $builder->whereIn('status', self::MERCHANT_STATUSES[$status])
+            ->where(static fn ($q) => $q->where('manual_only', false)->orWhereNotNull('manual_notified_at'));
     }
 }

@@ -62,19 +62,14 @@ class MaintenanceAdminService extends AbstractService
         $perPage = min(self::MAX_PER_PAGE, max(1, (int) ($query['per_page'] ?? 20)));
         $now = date('Y-m-d H:i:s');
 
-        $builder = $this->maintenanceDao->newQuery();
+        $filters = [];
         if (isset($query['supplier_id']) && is_numeric($query['supplier_id'])) {
-            $builder->where('supplier_id', (int) $query['supplier_id']);
+            $filters['supplier_id'] = (int) $query['supplier_id'];
         }
-        match ($query['state'] ?? null) {
-            'active' => $builder->where('start_at', '<=', $now)->where('end_at', '>', $now),
-            'upcoming' => $builder->where('start_at', '>', $now),
-            'ended' => $builder->where('end_at', '<=', $now),
-            default => null,
-        };
-
-        $total = (clone $builder)->count();
-        $rows = $builder->orderByDesc('id')->forPage($page, $perPage)->get();
+        if (in_array($query['state'] ?? null, ['active', 'upcoming', 'ended'], true)) {
+            $filters['state'] = $query['state'];
+        }
+        [$rows, $total] = $this->maintenanceDao->paginateFiltered($filters, $now, $page, $perPage);
         $suppliers = $this->supplierDao->namesWithTrashed($rows->pluck('supplier_id')->unique()->values()->all());
         $admins = $this->adminUserDao->realNames($rows->pluck('admin_user_id')->filter()->unique()->values()->all());
 

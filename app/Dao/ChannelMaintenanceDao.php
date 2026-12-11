@@ -13,6 +13,7 @@ declare(strict_types=1);
 namespace App\Dao;
 
 use App\Model\ChannelMaintenance;
+use Hyperf\Database\Model\Collection;
 
 class ChannelMaintenanceDao extends AbstractDao
 {
@@ -38,5 +39,24 @@ class ChannelMaintenanceDao extends AbstractDao
                 'start_at' => $m->start_at->toDateTimeString(),
                 'end_at' => $m->end_at->toDateTimeString(),
             ])->values()->all();
+    }
+
+    /**
+     * 通道维护列表一页，新的在前。
+     *
+     * @param array<string, mixed> $filters supplier_id、state（active 维护中 / upcoming 还没开始 / ended 已结束，按 $now 判断）
+     * @return array{0: Collection<int, ChannelMaintenance>, 1: int} 这一页、总条数
+     */
+    public function paginateFiltered(array $filters, string $now, int $page, int $perPage): array
+    {
+        $builder = $this->whereEach($this->newQuery(), $filters, ['supplier_id']);
+        match ($filters['state'] ?? null) {
+            'active' => $builder->where('start_at', '<=', $now)->where('end_at', '>', $now),
+            'upcoming' => $builder->where('start_at', '>', $now),
+            'ended' => $builder->where('end_at', '<=', $now),
+            default => null,
+        };
+
+        return $this->paginateQuery($builder->orderByDesc('id'), $page, $perPage);
     }
 }

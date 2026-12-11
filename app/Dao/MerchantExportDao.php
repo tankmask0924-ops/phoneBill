@@ -53,4 +53,14 @@ class MerchantExportDao extends AbstractDao
     {
         return $this->newQuery()->where('created_at', '<', $before)->orderBy('id')->limit($limit)->get();
     }
+
+    /**
+     * 商户的导出记录一页，新的在前。
+     *
+     * @return array{0: Collection<int, MerchantExport>, 1: int} 这一页、总条数
+     */
+    public function paginateForMerchant(int $merchantId, int $page, int $perPage): array
+    {
+        return $this->paginateQuery($this->newQuery()->where('merchant_id', $merchantId)->orderByDesc('id'), $page, $perPage);
+    }
 }

@@ -236,6 +236,23 @@ class MerchantDao extends AbstractDao
         return $accountIds === [] ? new Collection() : $this->newQuery()->whereIn('alipay_account_id', $accountIds)->orderBy('id')->get(['id', 'name', 'alipay_account_id']);
     }
 
+    /**
+     * 商户列表一页，新的在前。
+     *
+     * @param array<string, mixed> $filters keyword（名称模糊或 AppKey 精确）/ status
+     * @return array{0: Collection<int, Merchant>, 1: int} 这一页、总条数
+     */
+    public function paginateFiltered(array $filters, int $page, int $perPage): array
+    {
+        $builder = $this->whereEach($this->newQuery(), $filters, ['status']);
+        if (isset($filters['keyword'])) {
+            $keyword = $filters['keyword'];
+            $builder->where(static fn ($q) => $q->where('name', 'like', "%{$keyword}%")->orWhere('app_key', $keyword));
+        }
+
+        return $this->paginateQuery($builder->orderByDesc('id'), $page, $perPage);
+    }
+
     private function whereAlertQuota(Builder $builder, string $today, int $dailyLimit): Builder
     {
         return $builder->where(static fn ($q) => $q->whereNull('balance_alert_date')

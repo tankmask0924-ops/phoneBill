@@ -65,25 +65,23 @@ class OnlinePaymentAdminService extends AbstractService
     {
         $page = max(1, (int) ($query['page'] ?? 1));
         $perPage = min(self::MAX_PER_PAGE, max(1, (int) ($query['per_page'] ?? 20)));
-        $builder = $this->paymentDao->newQuery();
+        $filters = [];
         $status = $query['status'] ?? null;
         if (in_array($status, self::STATUSES, true)) {
-            $builder->where('status', $status);
+            $filters['status'] = $status;
         }
-        if (isset($query['merchant_id']) && is_numeric($query['merchant_id'])) {
-            $builder->where('merchant_id', (int) $query['merchant_id']);
-        }
-        if (isset($query['alipay_account_id']) && is_numeric($query['alipay_account_id'])) {
-            $builder->where('alipay_account_id', (int) $query['alipay_account_id']);
+        foreach (['merchant_id', 'alipay_account_id'] as $field) {
+            if (isset($query[$field]) && is_numeric($query[$field])) {
+                $filters[$field] = (int) $query[$field];
+            }
         }
         $keyword = trim(is_string($query['keyword'] ?? null) ? $query['keyword'] : '');
         if ($keyword !== '') {
-            $builder->where(fn ($q) => $q->where('order_no', $keyword)->orWhere('alipay_order_no', $keyword));
+            $filters['keyword'] = $keyword;
         }
         // 待支付的、按单号查的不限日期
-        $this->applyDateRange($builder, $query, $status === MerchantOnlinePayment::STATUS_PENDING || $keyword !== '');
-        $total = (clone $builder)->count();
-        $rows = $builder->orderByDesc('id')->forPage($page, $perPage)->get();
+        $filters += $this->dateRangeFilters($query, $status === MerchantOnlinePayment::STATUS_PENDING || $keyword !== '');
+        [$rows, $total] = $this->paymentDao->paginateFiltered($filters, $page, $perPage);
         $merchants = $this->merchantNames($rows->pluck('merchant_id')->all());
         $admins = $this->adminNames($rows->pluck('confirmed_by')->all());
         $accounts = $this->accountDao->names($rows->pluck('alipay_account_id')->all());

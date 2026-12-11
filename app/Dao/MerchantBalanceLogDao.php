@@ -12,11 +12,15 @@ declare(strict_types=1);
 
 namespace App\Dao;
 
+use App\Dao\Concerns\FiltersLists;
 use App\Model\MerchantBalanceLog;
+use Hyperf\Database\Model\Builder;
 use Hyperf\Database\Model\Collection;
 
 class MerchantBalanceLogDao extends AbstractDao
 {
+    use FiltersLists;
+
     protected string $model = MerchantBalanceLog::class;
 
     /**
@@ -89,6 +93,36 @@ class MerchantBalanceLogDao extends AbstractDao
     }
 
     /**
+     * 资金流水列表（管理后台、商户后台）一页，新的在前。
+     *
+     * @param array<string, mixed> $filters 见 filteredQuery()
+     * @return array{0: Collection<int, MerchantBalanceLog>, 1: int} 这一页、总条数
+     */
+    public function paginateFiltered(array $filters, int $page, int $perPage): array
+    {
+        return $this->paginateQuery($this->filteredQuery($filters)->orderByDesc('id'), $page, $perPage);
+    }
+
+    /**
+     * @param array<string, mixed> $filters 见 filteredQuery()
+     */
+    public function countFiltered(array $filters): int
+    {
+        return $this->filteredQuery($filters)->count();
+    }
+
+    /**
+     * 筛选出的流水按 id 从大到小分批处理（导出）。
+     *
+     * @param array<string, mixed> $filters 见 filteredQuery()
+     * @param callable(Collection<int, MerchantBalanceLog>): mixed $callback
+     */
+    public function chunkFiltered(array $filters, int $size, callable $callback): void
+    {
+        $this->filteredQuery($filters)->chunkByIdDesc($size, $callback);
+    }
+
+    /**
      * @return array<int, array{amount: string, count: int}> 商户 id =>
      */
     private function totalsOf(string $type, string $from, string $to): array
@@ -120,5 +154,27 @@ class MerchantBalanceLogDao extends AbstractDao
             ->where('created_at', '<', $to)
             ->orderBy('id')
             ->get()->all();
+    }
+
+    /**
+     * 资金流水列表的筛选，值由 Service 解析好：merchant_id / order_id（int）、order_ids（list<int>，按订单号查到的订单）、
+     * type、created_from / created_to（Y-m-d H:i:s）。
+     *
+     * @param array<string, mixed> $filters
+     */
+    private function filteredQuery(array $filters): Builder
+    {
+        $builder = $this->newQuery();
+        foreach (['merchant_id', 'order_id', 'type'] as $field) {
+            if (isset($filters[$field])) {
+                $builder->where($field, $filters[$field]);
+            }
+        }
+        if (isset($filters['order_ids'])) {
+            $builder->whereIn('order_id', $filters['order_ids']);
+        }
+        $this->whereCreatedBetween($builder, $filters);
+
+        return $builder;
     }
 }

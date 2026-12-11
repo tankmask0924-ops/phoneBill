@@ -160,4 +160,21 @@ class ProductDao extends AbstractDao
     {
         return $this->newQuery()->where('status', 'active')->orderBy('face_value')->orderBy('id')->get();
     }
+
+    /**
+     * 平台商品列表一页，按面值、id 排。
+     *
+     * @param array<string, mixed> $filters keyword（名称或编码，模糊）/ category_id / face_value / status
+     * @return array{0: Collection<int, Product>, 1: int} 这一页、总条数
+     */
+    public function paginateFiltered(array $filters, int $page, int $perPage): array
+    {
+        $builder = $this->whereEach($this->newQuery(), $filters, ['category_id', 'face_value', 'status']);
+        if (isset($filters['keyword'])) {
+            $keyword = $filters['keyword'];
+            $builder->where(static fn ($q) => $q->where('name', 'like', "%{$keyword}%")->orWhere('code', 'like', "%{$keyword}%"));
+        }
+
+        return $this->paginateQuery($builder->orderBy('face_value')->orderBy('id'), $page, $perPage);
+    }
 }

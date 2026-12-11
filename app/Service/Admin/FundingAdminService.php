@@ -80,15 +80,7 @@ class FundingAdminService extends AbstractService
     public function payerAccounts(array $query): array
     {
         [$page, $perPage] = $this->paging($query);
-        $builder = $this->payerDao->newQuery();
-        if (in_array($query['status'] ?? null, self::STATUSES, true)) {
-            $builder->where('status', $query['status']);
-        }
-        if (isset($query['merchant_id']) && is_numeric($query['merchant_id'])) {
-            $builder->where('merchant_id', (int) $query['merchant_id']);
-        }
-        $total = (clone $builder)->count();
-        $rows = $builder->orderByDesc('id')->forPage($page, $perPage)->get();
+        [$rows, $total] = $this->payerDao->paginateFiltered($this->statusAndMerchantFilters($query), $page, $perPage);
         $merchants = $this->merchantNames($rows->pluck('merchant_id')->all());
         $admins = $this->adminNames($rows->pluck('reviewed_by')->all());
 
@@ -146,18 +138,10 @@ class FundingAdminService extends AbstractService
     public function requests(array $query): array
     {
         [$page, $perPage] = $this->paging($query);
-        $builder = $this->requestDao->newQuery();
-        $status = $query['status'] ?? null;
-        if (in_array($status, self::STATUSES, true)) {
-            $builder->where('status', $status);
-        }
-        if (isset($query['merchant_id']) && is_numeric($query['merchant_id'])) {
-            $builder->where('merchant_id', (int) $query['merchant_id']);
-        }
+        $filters = $this->statusAndMerchantFilters($query);
         // 看待审核的不限日期，免得漏审
-        $this->applyDateRange($builder, $query, $status === MerchantFundingRequest::STATUS_PENDING);
-        $total = (clone $builder)->count();
-        $rows = $builder->orderByDesc('id')->forPage($page, $perPage)->get();
+        $filters += $this->dateRangeFilters($query, ($filters['status'] ?? null) === MerchantFundingRequest::STATUS_PENDING);
+        [$rows, $total] = $this->requestDao->paginateFiltered($filters, $page, $perPage);
         $merchants = $this->merchantNames($rows->pluck('merchant_id')->all());
         $admins = $this->adminNames($rows->pluck('reviewed_by')->all());
 
@@ -367,5 +351,24 @@ class FundingAdminService extends AbstractService
         $ids = array_values(array_unique(array_filter($ids)));
 
         return $this->adminUserDao->realNames($ids);
+    }
+
+    /**
+     * 付款账号、加款申请列表共用的 status / merchant_id 筛选值。
+     *
+     * @param array<string, mixed> $query
+     * @return array{status?: string, merchant_id?: int}
+     */
+    private function statusAndMerchantFilters(array $query): array
+    {
+        $filters = [];
+        if (in_array($query['status'] ?? null, self::STATUSES, true)) {
+            $filters['status'] = $query['status'];
+        }
+        if (isset($query['merchant_id']) && is_numeric($query['merchant_id'])) {
+            $filters['merchant_id'] = (int) $query['merchant_id'];
+        }
+
+        return $filters;
     }
 }

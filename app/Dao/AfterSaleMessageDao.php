@@ -12,11 +12,14 @@ declare(strict_types=1);
 
 namespace App\Dao;
 
+use App\Dao\Concerns\FiltersLists;
 use App\Model\AfterSaleMessage;
 use Hyperf\Database\Model\Builder;
 
 class AfterSaleMessageDao extends AbstractDao
 {
+    use FiltersLists;
+
     protected string $model = AfterSaleMessage::class;
 
     /**
@@ -32,22 +35,14 @@ class AfterSaleMessageDao extends AbstractDao
     }
 
     /**
-     * 退款记录联查售后单（字段要带表名：两张表有同名字段）。
-     */
-    public function refundsWithAfterSale(): Builder
-    {
-        return $this->newQuery()->join('after_sales', 'after_sales.id', '=', 'after_sale_messages.after_sale_id')
-            ->where('after_sale_messages.type', AfterSaleMessage::TYPE_REFUND);
-    }
-
-    /**
      * 退款记录按订单汇总，最近退款的在前：次数、金额、最近退款时间、最近的售后单。
      *
+     * @param array<string, mixed> $filters 见 refundsQuery()
      * @return list<array{order_id: int, after_sale_id: int, refund_count: int, refund_amount: string, last_refund_at: string}>
      */
-    public function refundsByOrder(Builder $builder, int $page, int $perPage): array
+    public function refundsByOrder(array $filters, int $page, int $perPage): array
     {
-        return (clone $builder)->selectRaw('after_sales.order_id, max(after_sales.id) as after_sale_id, count(*) as refund_count,
+        return $this->refundsQuery($filters)->selectRaw('after_sales.order_id, max(after_sales.id) as after_sale_id, count(*) as refund_count,
                 sum(after_sale_messages.amount) as refund_amount, max(after_sale_messages.created_at) as last_refund_at, max(after_sale_messages.id) as last_id')
             ->groupBy('after_sales.order_id')
             ->orderByDesc('last_id')
@@ -64,11 +59,12 @@ class AfterSaleMessageDao extends AbstractDao
     /**
      * 筛选条件下退款的订单数、次数、金额合计。
      *
+     * @param array<string, mixed> $filters 见 refundsQuery()
      * @return array{order_count: int, refund_count: int, refund_amount: string}
      */
-    public function refundSummary(Builder $builder): array
+    public function refundSummary(array $filters): array
     {
-        $row = (clone $builder)->selectRaw('count(distinct after_sales.order_id) as order_count, count(*) as refund_count, coalesce(sum(after_sale_messages.amount), 0) as refund_amount')
+        $row = $this->refundsQuery($filters)->selectRaw('count(distinct after_sales.order_id) as order_count, count(*) as refund_count, coalesce(sum(after_sale_messages.amount), 0) as refund_amount')
             ->toBase()->first();
 
         return [
@@ -81,5 +77,33 @@ class AfterSaleMessageDao extends AbstractDao
     public function countForAfterSale(int $afterSaleId): int
     {
         return $this->newQuery()->where('after_sale_id', $afterSaleId)->count();
+    }
+
+    /**
+     * 退款记录联查售后单（字段要带表名：两张表有同名字段），按筛选条件筛好。
+     *
+     * @param array<string, mixed> $filters keyword（平台 / 商户订单号，纯数字的也当售后单号）、mobiles、merchant_id / supplier_id（int）、
+     *                                      created_from / created_to（按退款时间，Y-m-d H:i:s）
+     */
+    private function refundsQuery(array $filters): Builder
+    {
+        $builder = $this->newQuery()->join('after_sales', 'after_sales.id', '=', 'after_sale_messages.after_sale_id')
+            ->where('after_sale_messages.type', AfterSaleMessage::TYPE_REFUND);
+        if (isset($filters['keyword'])) {
+            $keyword = $filters['keyword'];
+            $builder->where(static fn ($q) => $q->where('after_sales.order_no', $keyword)->orWhere('after_sales.merchant_order_no', $keyword)
+                ->when(ctype_digit($keyword) && strlen($keyword) < 12, static fn ($q) => $q->orWhere('after_sales.id', (int) $keyword)));
+        }
+        $this->whereMobiles($builder, $filters['mobiles'] ?? null, 'after_sales.mobile');
+        if (isset($filters['merchant_id'])) {
+            $builder->where('after_sales.merchant_id', $filters['merchant_id']);
+        }
+        if (isset($filters['supplier_id'])) {
+            $supplierId = $filters['supplier_id'];
+            $builder->whereExists(static fn ($q) => $q->from('orders')->selectRaw('1')->whereColumn('orders.id', 'after_sales.order_id')->where('orders.supplier_id', $supplierId));
+        }
+        $this->whereCreatedBetween($builder, $filters, 'after_sale_messages.created_at');
+
+        return $builder;
     }
 }

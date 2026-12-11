@@ -12,10 +12,14 @@ declare(strict_types=1);
 
 namespace App\Dao;
 
+use App\Dao\Concerns\FiltersLists;
 use App\Model\MerchantOnlinePayment;
+use Hyperf\Database\Model\Collection;
 
 class MerchantOnlinePaymentDao extends AbstractDao
 {
+    use FiltersLists;
+
     protected string $model = MerchantOnlinePayment::class;
 
     public function find(int $id): ?MerchantOnlinePayment
@@ -96,5 +100,23 @@ class MerchantOnlinePaymentDao extends AbstractDao
         }
 
         return array_fill_keys($this->newQuery()->whereIn('account_log_id', $accountLogIds)->pluck('account_log_id')->all(), true);
+    }
+
+    /**
+     * 支付宝转账加款列表（管理后台、商户后台）一页，新的在前。
+     *
+     * @param array<string, mixed> $filters status / merchant_id / alipay_account_id、keyword（支付单号或支付宝订单号）、created_from / created_to
+     * @return array{0: Collection<int, MerchantOnlinePayment>, 1: int} 这一页、总条数
+     */
+    public function paginateFiltered(array $filters, int $page, int $perPage): array
+    {
+        $builder = $this->whereEach($this->newQuery(), $filters, ['status', 'merchant_id', 'alipay_account_id']);
+        if (isset($filters['keyword'])) {
+            $keyword = $filters['keyword'];
+            $builder->where(static fn ($q) => $q->where('order_no', $keyword)->orWhere('alipay_order_no', $keyword));
+        }
+        $this->whereCreatedBetween($builder, $filters);
+
+        return $this->paginateQuery($builder->orderByDesc('id'), $page, $perPage);
     }
 }

@@ -59,20 +59,18 @@ class AdminUserAdminService extends AbstractService
         $page = max(1, (int) ($query['page'] ?? 1));
         $perPage = min(self::MAX_PER_PAGE, max(1, (int) ($query['per_page'] ?? 15)));
 
-        $builder = $this->adminUserDao->newQuery();
+        $filters = [];
         $keyword = trim((string) ($query['keyword'] ?? ''));
         if ($keyword !== '') {
-            $builder->where(fn ($q) => $q->where('username', 'like', "%{$keyword}%")->orWhere('real_name', 'like', "%{$keyword}%"));
+            $filters['keyword'] = $keyword;
         }
         if (! empty($query['role_id'])) {
-            $builder->where('role_id', (int) $query['role_id']);
+            $filters['role_id'] = (int) $query['role_id'];
         }
         if (in_array($query['status'] ?? null, ['active', 'disabled'], true)) {
-            $builder->where('status', $query['status']);
+            $filters['status'] = $query['status'];
         }
-
-        $total = (clone $builder)->count();
-        $users = $builder->orderBy('id')->forPage($page, $perPage)->get();
+        [$users, $total] = $this->adminUserDao->paginateFiltered($filters, $page, $perPage);
         $roles = $this->adminRoleDao->keyedById($users->pluck('role_id')->unique()->values()->all());
 
         return [

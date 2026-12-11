@@ -101,30 +101,14 @@ class AfterSaleAdminService extends AbstractService
     {
         $page = max(1, (int) ($query['page'] ?? 1));
         $perPage = min(self::MAX_PER_PAGE, max(1, (int) ($query['per_page'] ?? 20)));
-        $builder = $this->afterSaleDao->newQuery();
-        $keyword = trim(is_string($query['keyword'] ?? null) ? $query['keyword'] : '');
-        if ($keyword !== '') {
-            $builder->where(static fn ($q) => $q->where('order_no', $keyword)->orWhere('merchant_order_no', $keyword)
-                ->when(ctype_digit($keyword) && strlen($keyword) < 12, static fn ($q) => $q->orWhere('id', (int) $keyword)));
-        }
-        $this->applyMobileFilter($builder, $query['mobile'] ?? null);
+        $filters = $this->keywordAndMobileFilters($query);
         foreach (['merchant_id', 'category_id'] as $field) {
             if (isset($query[$field]) && is_numeric($query[$field])) {
-                $builder->where($field, (int) $query[$field]);
+                $filters[$field] = (int) $query[$field];
             }
         }
-        $this->applyDateRange($builder, $query, true);
-        $counts = $this->afterSaleDao->statusCounts($builder);
         $status = in_array($query['status'] ?? null, AfterSale::STATUSES, true) ? $query['status'] : null;
-        if ($status !== null) {
-            $builder->where('status', $status);
-        }
-        if ($status === AfterSale::STATUS_PENDING) {
-            $builder->orderBy('pending_since')->orderBy('id');
-        } else {
-            $builder->orderByDesc('id');
-        }
-        $rows = $builder->forPage($page, $perPage)->get()->all();
+        [$rows, $counts] = $this->afterSaleDao->listFiltered($filters + $this->dateRangeFilters($query, true), $status, $page, $perPage);
         $merchants = $this->merchantNames($rows);
         $orders = $this->orderInfo(array_map(static fn (AfterSale $s) => $s->order_id, $rows));
 
@@ -149,23 +133,15 @@ class AfterSaleAdminService extends AbstractService
     {
         $page = max(1, (int) ($query['page'] ?? 1));
         $perPage = min(self::MAX_PER_PAGE, max(1, (int) ($query['per_page'] ?? 20)));
-        $builder = $this->messageDao->refundsWithAfterSale();
-        $keyword = trim(is_string($query['keyword'] ?? null) ? $query['keyword'] : '');
-        if ($keyword !== '') {
-            $builder->where(static fn ($q) => $q->where('after_sales.order_no', $keyword)->orWhere('after_sales.merchant_order_no', $keyword)
-                ->when(ctype_digit($keyword) && strlen($keyword) < 12, static fn ($q) => $q->orWhere('after_sales.id', (int) $keyword)));
+        $filters = $this->keywordAndMobileFilters($query);
+        foreach (['merchant_id', 'supplier_id'] as $field) {
+            if (isset($query[$field]) && is_numeric($query[$field])) {
+                $filters[$field] = (int) $query[$field];
+            }
         }
-        $this->applyMobileFilter($builder, $query['mobile'] ?? null);
-        if (isset($query['merchant_id']) && is_numeric($query['merchant_id'])) {
-            $builder->where('after_sales.merchant_id', (int) $query['merchant_id']);
-        }
-        if (isset($query['supplier_id']) && is_numeric($query['supplier_id'])) {
-            $supplierId = (int) $query['supplier_id'];
-            $builder->whereExists(static fn ($q) => $q->from('orders')->selectRaw('1')->whereColumn('orders.id', 'after_sales.order_id')->where('orders.supplier_id', $supplierId));
-        }
-        $this->applyDateRange($builder, $query, true, null, 'after_sale_messages.created_at');
-        $summary = $this->messageDao->refundSummary($builder);
-        $refunds = $this->messageDao->refundsByOrder($builder, $page, $perPage);
+        $filters += $this->dateRangeFilters($query, true);
+        $summary = $this->messageDao->refundSummary($filters);
+        $refunds = $this->messageDao->refundsByOrder($filters, $page, $perPage);
         $afterSales = $this->afterSaleDao->findManyById(array_values(array_unique(array_column($refunds, 'after_sale_id'))));
         $merchants = $this->merchantNames(array_values($afterSales));
         $orders = $this->orderInfo(array_column($refunds, 'order_id'), $this->canSeeCost($operator));
@@ -426,5 +402,22 @@ class AfterSaleAdminService extends AbstractService
             AfterSaleMessage::SENDER_MERCHANT => $this->merchantUserDao->usernamesWithTrashed(array_values($ids[AfterSaleMessage::SENDER_MERCHANT])),
             AfterSaleMessage::SENDER_ADMIN => $this->adminUserDao->realNames(array_values($ids[AfterSaleMessage::SENDER_ADMIN])),
         ];
+    }
+
+    /**
+     * 售后单列表、退款订单一览共用的 keyword（平台 / 商户订单号、售后单号）和手机号筛选值。
+     *
+     * @param array<string, mixed> $query
+     * @return array<string, mixed>
+     */
+    private function keywordAndMobileFilters(array $query): array
+    {
+        $filters = ['mobiles' => $this->mobileFilter($query['mobile'] ?? null)];
+        $keyword = trim(is_string($query['keyword'] ?? null) ? $query['keyword'] : '');
+        if ($keyword !== '') {
+            $filters['keyword'] = $keyword;
+        }
+
+        return $filters;
     }
 }

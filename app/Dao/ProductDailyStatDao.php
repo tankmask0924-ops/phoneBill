@@ -13,6 +13,7 @@ declare(strict_types=1);
 namespace App\Dao;
 
 use App\Model\ProductDailyStat;
+use Hyperf\Database\Model\Collection;
 
 class ProductDailyStatDao extends AbstractDailyStatDao
 {
@@ -76,5 +77,30 @@ class ProductDailyStatDao extends AbstractDailyStatDao
         }
 
         return $result;
+    }
+
+    /**
+     * 商品统计列表一页（新的日期在前），以及筛选条件下全部行的合计。
+     *
+     * @param array<string, mixed> $filters date_from（必填）/ date_to（Y-m-d）、product_id（int）、product_ids（list<int>，按关键字查到的商品）、operator
+     * @return array{0: Collection<int, ProductDailyStat>, 1: int, 2: object{order_count: null|int|string, success_count: null|int|string, failed_count: null|int|string, unfinished_count: null|int|string, total_duration: null|int|string}} 这一页、总条数、合计
+     */
+    public function listFiltered(array $filters, int $page, int $perPage): array
+    {
+        $builder = $this->newQuery()->where('stat_date', '>=', $filters['date_from']);
+        if (isset($filters['date_to'])) {
+            $builder->where('stat_date', '<=', $filters['date_to']);
+        }
+        $this->whereEach($builder, $filters, ['product_id', 'operator']);
+        if (isset($filters['product_ids'])) {
+            $builder->whereIn('product_id', $filters['product_ids']);
+        }
+        $summary = (clone $builder)
+            ->selectRaw('sum(order_count) as order_count, sum(success_count) as success_count, sum(failed_count) as failed_count, sum(unfinished_count) as unfinished_count, sum(total_duration) as total_duration')
+            ->toBase()
+            ->first();
+        [$stats, $total] = $this->paginateQuery($builder->orderByDesc('stat_date')->orderBy('product_id')->orderBy('operator'), $page, $perPage);
+
+        return [$stats, $total, $summary];
     }
 }

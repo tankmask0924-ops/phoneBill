@@ -37,7 +37,6 @@ use App\Service\Order\OrderCancelService;
 use App\Service\Order\OrderService;
 use App\Service\Product\ProductStatsService;
 use App\Support\Mobile;
-use Hyperf\Database\Model\Builder;
 use Hyperf\Di\Annotation\Inject;
 use Hyperf\HttpMessage\Exception\HttpException;
 use Hyperf\Logger\LoggerFactory;
@@ -57,13 +56,6 @@ class MerchantPortalService extends AbstractService
     private const MAX_PER_PAGE = 100;
 
     private const MAX_ORDER_PER_PAGE = 200;
-
-    /** 商户看到的状态 → 实际的订单状态 */
-    private const STATUS_FILTER = [
-        'processing' => Order::UNFINISHED,
-        'success' => [Order::STATUS_SUCCESS],
-        'failed' => [Order::STATUS_FAILED],
-    ];
 
     /** 商户看到的流水类型：人工加款 / 扣款不暴露操作人 */
     private const BALANCE_TYPES = [
@@ -118,28 +110,19 @@ class MerchantPortalService extends AbstractService
      */
     public function dashboard(Merchant $merchant): array
     {
-        $today = date('Y-m-d 00:00:00');
-        $base = fn () => $this->orderDao->newQuery()->where('merchant_id', $merchant->id)->where('created_at', '>=', $today);
-
         return [
             'balance' => $merchant->balance,
             'credit_limit' => $merchant->credit_limit,
             'available_balance' => $merchant->availableBalance(),
             'merchant_status' => $merchant->status,
-            'today' => [
-                'order_count' => $base()->count(),
-                'processing_count' => $this->whereMerchantStatus($base(), 'processing')->count(),
-                'success_count' => $this->whereMerchantStatus($base(), 'success')->count(),
-                'failed_count' => $this->whereMerchantStatus($base(), 'failed')->count(),
-                'success_amount' => bcadd((string) ($this->whereMerchantStatus($base(), 'success')->sum('sale_price') ?? '0'), '0', 2),
-            ],
+            'today' => $this->orderDao->merchantTodayStats($merchant->id, date('Y-m-d 00:00:00')),
         ];
     }
 
     /**
      * 汇总单独一个接口（orderSummary()）：要逐行读金额，数据量大时比查一页慢得多，不能拖住列表。
      *
-     * @param array<string, mixed> $query 见 filteredOrders()
+     * @param array<string, mixed> $query 见 orderFilters()
      * @return array{data: list<array<string, mixed>>, total: int, page: int, per_page: int}
      */
     public function orders(Merchant $merchant, array $query): array
@@ -147,9 +130,7 @@ class MerchantPortalService extends AbstractService
         $page = max(1, (int) ($query['page'] ?? 1));
         $perPage = min(self::MAX_ORDER_PER_PAGE, max(1, (int) ($query['per_page'] ?? 20)));
 
-        $builder = $this->filteredOrders($merchant, $query);
-        $total = (clone $builder)->count();
-        $orders = $builder->orderByDesc('id')->forPage($page, $perPage)->get();
+        [$orders, $total] = $this->orderDao->paginateFiltered($this->orderFilters($merchant, $query), $page, $perPage);
 
         return [
             'data' => $this->presentOrders($orders->all()),
@@ -161,21 +142,14 @@ class MerchantPortalService extends AbstractService
 
     /**
      * 筛选条件下全部订单（不只这一页）的汇总：成功率 = 成功 /（成功 + 失败），消费金额和平均耗时只算成功的订单。
-     * 成功、失败按商户看到的状态算：人工处理单手动回调之前算处理中（和 whereMerchantStatus() 一致）。
+     * 成功、失败按商户看到的状态算：人工处理单手动回调之前算处理中（和 OrderDao::MERCHANT_STATUSES 一致）。
      *
-     * @param array<string, mixed> $query 见 filteredOrders()，和列表用同样的筛选条件
+     * @param array<string, mixed> $query 见 orderFilters()，和列表用同样的筛选条件
      * @return array{order_count: int, success_count: int, failed_count: int, processing_count: int, success_rate: null|string, amount: string, avg_duration: null|int}
      */
     public function orderSummary(Merchant $merchant, array $query): array
     {
-        $visible = '(manual_only = 0 or manual_notified_at is not null)';
-        $row = $this->filteredOrders($merchant, $query)->selectRaw(
-            "count(*) as order_count,
-            coalesce(sum(status = 'success' and {$visible}), 0) as success_count,
-            coalesce(sum(status = 'failed' and {$visible}), 0) as failed_count,
-            coalesce(sum(case when status = 'success' and {$visible} then sale_price end), 0) as amount,
-            avg(case when status = 'success' and {$visible} and finished_at is not null then timestampdiff(second, created_at, finished_at) end) as avg_duration"
-        )->toBase()->first();
+        $row = $this->orderDao->merchantSummary($this->orderFilters($merchant, $query));
         $orders = (int) $row->order_count;
         $success = (int) $row->success_count;
         $failed = (int) $row->failed_count;
@@ -192,44 +166,44 @@ class MerchantPortalService extends AbstractService
     }
 
     /**
-     * 订单列表、导出共用的筛选。没传日期、也不是按单号 / 手机号 / 批次号查时，默认最近 7 天。
+     * 订单列表、汇总、导出共用的筛选：请求里的条件转成 OrderDao 的筛选值。没传日期、也不是按单号 / 手机号 / 批次号查时，默认最近 7 天。
      *
      * @param array<string, mixed> $query keyword（平台 / 商户订单号）/ batch_no（批次号，精确匹配）/ source（api / batch）/ mobile（可多个，见 FiltersByMobiles）/ status（processing / success / failed）/ operator / province / face_value / category_id / created_from / created_to
+     * @return array<string, mixed>
      */
-    public function filteredOrders(Merchant $merchant, array $query): Builder
+    public function orderFilters(Merchant $merchant, array $query): array
     {
-        $builder = $this->orderDao->newQuery()->where('merchant_id', $merchant->id);
+        $filters = ['merchant_id' => $merchant->id];
         $keyword = trim((string) ($query['keyword'] ?? ''));
         if ($keyword !== '') {
-            $builder->where(fn ($q) => $q->where('order_no', $keyword)->orWhere('merchant_order_no', $keyword));
+            $filters['keyword'] = $keyword;
         }
         $batchNo = trim(is_string($query['batch_no'] ?? null) ? $query['batch_no'] : '');
         if ($batchNo !== '') {
-            $builder->where('batch_no', $batchNo);
+            $filters['batch_no'] = $batchNo;
         }
         if (in_array($query['source'] ?? null, Order::SOURCES, true)) {
-            $builder->where('source', $query['source']);
+            $filters['source'] = $query['source'];
         }
-        $byMobile = $this->applyMobileFilter($builder, $query['mobile'] ?? null);
-        if (is_string($query['status'] ?? null) && isset(self::STATUS_FILTER[$query['status']])) {
-            $this->whereMerchantStatus($builder, $query['status']);
+        $filters['mobiles'] = $this->mobileFilter($query['mobile'] ?? null);
+        if (is_string($query['status'] ?? null) && isset(OrderDao::MERCHANT_STATUSES[$query['status']])) {
+            $filters['merchant_status'] = $query['status'];
         }
         if (is_string($query['operator'] ?? null) && Operator::tryFrom($query['operator']) !== null) {
-            $builder->where('operator', $query['operator']);
+            $filters['operator'] = $query['operator'];
         }
         if (is_string($query['province'] ?? null) && Province::isValid($query['province'])) {
-            $builder->where('province', $query['province']);
+            $filters['province'] = $query['province'];
         }
         if (is_numeric($query['face_value'] ?? null)) {
-            $builder->where('face_value', (int) $query['face_value']);
+            $filters['face_value'] = (int) $query['face_value'];
         }
         if (is_numeric($query['category_id'] ?? null)) {
-            $builder->whereIn('product_id', $this->productDao->idsByCategory((int) $query['category_id']));
+            $filters['product_ids'] = $this->productDao->idsByCategory((int) $query['category_id']);
         }
-        // 按批次查时一批的订单都在一起，不限默认时间范围
-        $this->applyDateRange($builder, $query, $keyword !== '' || $batchNo !== '' || $byMobile);
 
-        return $builder;
+        // 按批次查时一批的订单都在一起，不限默认时间范围
+        return $filters + $this->dateRangeFilters($query, $keyword !== '' || $batchNo !== '' || $filters['mobiles'] !== null);
     }
 
     /**
@@ -288,9 +262,7 @@ class MerchantPortalService extends AbstractService
         $page = max(1, (int) ($query['page'] ?? 1));
         $perPage = min(self::MAX_PER_PAGE, max(1, (int) ($query['per_page'] ?? 20)));
 
-        $builder = $this->filteredBalanceLogs($merchant, $query);
-        $total = (clone $builder)->count();
-        $logs = $builder->orderByDesc('id')->forPage($page, $perPage)->get();
+        [$logs, $total] = $this->balanceLogDao->paginateFiltered($this->balanceLogFilters($merchant, $query), $page, $perPage);
 
         return [
             'data' => $this->presentBalanceLogs($merchant, $logs->all()),
@@ -301,23 +273,23 @@ class MerchantPortalService extends AbstractService
     }
 
     /**
-     * 资金流水列表、导出共用的筛选。
+     * 资金流水列表、导出共用的筛选：请求里的条件转成 MerchantBalanceLogDao 的筛选值。
      *
      * @param array<string, mixed> $query type / order_no / created_from / created_to
+     * @return array<string, mixed>
      */
-    public function filteredBalanceLogs(Merchant $merchant, array $query): Builder
+    public function balanceLogFilters(Merchant $merchant, array $query): array
     {
-        $builder = $this->balanceLogDao->newQuery()->where('merchant_id', $merchant->id);
+        $filters = ['merchant_id' => $merchant->id];
         if (in_array($query['type'] ?? null, self::BALANCE_TYPES, true)) {
-            $builder->where('type', $query['type']);
+            $filters['type'] = $query['type'];
         }
         $orderNo = trim(is_string($query['order_no'] ?? null) ? $query['order_no'] : '');
         if ($orderNo !== '') {
-            $builder->whereIn('order_id', $this->orderDao->idsForMerchantByNo($merchant->id, $orderNo));
+            $filters['order_ids'] = $this->orderDao->idsForMerchantByNo($merchant->id, $orderNo);
         }
-        $this->applyDateRange($builder, $query, $orderNo !== '');
 
-        return $builder;
+        return $filters + $this->dateRangeFilters($query, $orderNo !== '');
     }
 
     /**
@@ -454,20 +426,5 @@ class MerchantPortalService extends AbstractService
 
             return $presented;
         }, $orders);
-    }
-
-    /**
-     * 按商户看到的状态筛选，和 Order::resultVisibleToMerchant() 一致：人工处理单手动回调之前算处理中。
-     */
-    private function whereMerchantStatus(Builder $builder, string $status): Builder
-    {
-        $hidden = static fn ($q) => $q->where('manual_only', true)->whereNull('manual_notified_at');
-        if ($status === 'processing') {
-            return $builder->where(static fn ($q) => $q->whereIn('status', self::STATUS_FILTER['processing'])
-                ->orWhere(static fn ($q) => $hidden($q->whereIn('status', [Order::STATUS_SUCCESS, Order::STATUS_FAILED]))));
-        }
-
-        return $builder->whereIn('status', self::STATUS_FILTER[$status])
-            ->where(static fn ($q) => $q->where('manual_only', false)->orWhereNotNull('manual_notified_at'));
     }
 }
