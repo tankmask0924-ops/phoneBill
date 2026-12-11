@@ -82,13 +82,13 @@ docker exec pb php bin/hyperf.php segment:import docs/t_sys_phone.xlsx --only-ne
 cd /项目目录 && bash deploy/update-segments.sh /path/to/segments.xlsx
 ```
 
-商品每日统计（成功率、耗时）每天 3 点自动算前一天；人工处理完异常订单、或补历史数据时重算：
+商品每日统计（成功率、耗时）每天 3 点自动算前一天，每小时核对最近 92 天，统计里「未出结果」和订单表对不上（后来才出结果）的日子自动重算；补历史数据时手动重算：
 
 ```bash
 docker exec pb php bin/hyperf.php stats:product-daily 2026-10-05 --days=7   # 2026-09-29 到 2026-10-05，覆盖原结果
 ```
 
-商户对账单每天 3 点 20 分自动生成前一天的；人工处理完异常订单、或补历史对账单时重新生成（整天覆盖）：
+商户对账单每天 3 点 20 分自动生成前一天的，每小时核对最近 31 天，对账单里「未出结果」和订单表对不上（后来才出结果）的日子自动重新生成；补历史对账单时手动重新生成（整天覆盖）：
 
 ```bash
 docker exec pb php bin/hyperf.php stats:merchant-statement 2026-11-29 --days=7

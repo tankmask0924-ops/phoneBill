@@ -19,6 +19,7 @@ use App\Model\Merchant;
 use App\Model\MerchantBalanceLog;
 use App\Model\MerchantDailyStatement;
 use App\Service\AbstractService;
+use App\Support\StaleDates;
 use Hyperf\Di\Annotation\Inject;
 use Hyperf\HttpMessage\Exception\HttpException;
 
@@ -29,7 +30,9 @@ use Hyperf\HttpMessage\Exception\HttpException;
  * - 订单按下单时间归属日期（和商品统计、商户消费一致），加款、售后退款按入账时间；
  * - 汇总：消耗金额（成功订单扣款合计，失败的已退款、处理中的不算，和商户消费口径一致）、加款金额（当日加款合计）、
  *   下单数量、成功数量；
- * - 下单明细按「商品 + 运营商 + 面值」汇总存在对账单里（快照），之后订单状态被人工改了不跟着变，要重算用 stats:merchant-statement；
+ * - 下单明细按「商品 + 运营商 + 面值」汇总存在对账单里（快照），要重算用 stats:merchant-statement；生成时还没出结果的单
+ *   后来出了结果（超时单查到结果、人工处理了异常单），每小时由 staleDates() 找出来重新生成（MerchantStatementCrontab）；
+ *   成功、失败之间人工改状态不跟着变；
  * - 售后退款（当日售后退款合计）单独一列，消耗金额不减退款；退款明细和加款明细一样查看时实时查；
  * - 加款明细是当天的「加款」资金流水（线下加款审核、支付宝转账、后台加款），流水只写不改，查看时实时查。
  */
@@ -98,6 +101,16 @@ class MerchantStatementService extends AbstractService
         $this->statementDao->replaceDay($date, $rows);
 
         return count($rows);
+    }
+
+    /**
+     * 对账单过期的日子：生成时有没出结果的订单，现在订单表里没出结果的数量对不上。
+     *
+     * @return list<string> 要重新生成的日期，从早到晚
+     */
+    public function staleDates(string $from, string $to): array
+    {
+        return StaleDates::find($this->statementDao->unfinishedByDate($from, $to), $this->orderDao->unfinishedCountByDate("{$from} 00:00:00", "{$to} 23:59:59"));
     }
 
     /**

@@ -16,6 +16,7 @@ use App\Dao\OrderDao;
 use App\Dao\ProductDailyStatDao;
 use App\Model\Order;
 use App\Service\AbstractService;
+use App\Support\StaleDates;
 use Hyperf\Di\Annotation\Inject;
 
 /**
@@ -25,7 +26,8 @@ use Hyperf\Di\Annotation\Inject;
  * - 成功率 = 成功 / (成功 + 失败)，还在处理中、异常的单单独计数，不进分母；
  * - 耗时 = 成功订单从下单受理到成功（finished_at - created_at）。
  *
- * 每天凌晨 3 点算前一天（订单最长 2 小时转异常，到时基本都有结果了），也可以用 stats:product-daily 重算。
+ * 每天凌晨 3 点算前一天（订单最长 2 小时转异常，到时基本都有结果了）；之前的日子后来才出结果的，每小时由 staleDates()
+ * 找出来重算（StatsCrontab）。也可以用 stats:product-daily 重算。
  */
 class ProductStatsService extends AbstractService
 {
@@ -78,6 +80,16 @@ class ProductStatsService extends AbstractService
         $this->statDao->replaceDay($date, $rows);
 
         return count($rows);
+    }
+
+    /**
+     * 统计过期的日子：统计时有没出结果的订单，现在订单表里没出结果的数量对不上（后来查单出了结果、人工处理了异常单等）。
+     *
+     * @return list<string> 要重算的日期，从早到晚
+     */
+    public function staleDates(string $from, string $to): array
+    {
+        return StaleDates::find($this->statDao->unfinishedByDate($from, $to), $this->orderDao->unfinishedCountByDate("{$from} 00:00:00", "{$to} 23:59:59"));
     }
 
     /**

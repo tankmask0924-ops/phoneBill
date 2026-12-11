@@ -107,6 +107,24 @@ class ProductStatsTest extends HttpTestCase
         $this->assertSame(403, $this->jsonRequest('GET', '/admin/product-stats', $this->loginAs($this->createAdminWithPermissions(['order.view'])))->getStatusCode());
     }
 
+    public function testFindsDaysWhoseOrdersFinishedAfterTheStats()
+    {
+        [$merchant, $product] = $this->catalog();
+        $abnormal = $this->order($merchant, $product, 'cmcc', Order::STATUS_ABNORMAL, self::DAY . ' 10:00:00');
+        $this->order($merchant, $product, 'cmcc', Order::STATUS_TIMEOUT, self::DAY . ' 11:00:00');
+        $this->order($merchant, $product, 'cmcc', Order::STATUS_SUCCESS, self::DAY . ' 12:00:00', 30);
+        $this->stats()->compute(self::DAY);
+        $this->assertSame([], $this->stats()->staleDates(self::DAY, self::DAY), '还没出结果的和统计时一样，不用重算');
+
+        // 异常单人工处理成失败
+        Order::where('id', $abnormal->id)->update(['status' => Order::STATUS_FAILED]);
+        $this->assertSame([self::DAY], $this->stats()->staleDates(self::DAY, self::DAY));
+
+        $this->stats()->compute(self::DAY);
+        $this->assertSame([], $this->stats()->staleDates(self::DAY, self::DAY), '重算后对上了');
+        $this->assertSame(1, (int) ProductDailyStat::where('stat_date', self::DAY)->sum('unfinished_count'));
+    }
+
     public function testProductListShowsYesterdayAndOrdersShowDuration()
     {
         [$merchant, $product] = $this->catalog();

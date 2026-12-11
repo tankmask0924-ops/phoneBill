@@ -106,6 +106,25 @@ class MerchantStatementTest extends HttpTestCase
         $this->assertSame(['0.00', 0, '20.00', []], [$quietStatement['consumed_amount'], $quietStatement['order_count'], $quietStatement['recharge_amount'], $quietStatement['product_details']]);
     }
 
+    public function testFindsDaysWhoseOrdersFinishedAfterGenerating()
+    {
+        $merchant = $this->createMerchant();
+        $this->createOrder($merchant, 1001, '移动100', 'cmcc', 100, '99.50', Order::STATUS_SUCCESS, self::DAY . ' 08:00:00');
+        $this->createOrder($merchant, 1001, '移动100', 'cmcc', 100, '99.50', Order::STATUS_TIMEOUT, self::DAY . ' 09:00:00');
+        $service = make(MerchantStatementService::class);
+        $service->generate(self::DAY);
+        $this->assertSame([], $service->staleDates(self::DAY, self::DAY), '还没出结果的和生成时一样，不用重新生成');
+
+        // 超时单后来查到成功
+        Order::where('merchant_id', $merchant->id)->where('status', Order::STATUS_TIMEOUT)->update(['status' => Order::STATUS_SUCCESS]);
+        $this->assertSame([self::DAY], $service->staleDates(self::DAY, self::DAY));
+
+        $service->generate(self::DAY);
+        $this->assertSame([], $service->staleDates(self::DAY, self::DAY), '重新生成后对上了');
+        $statement = MerchantDailyStatement::where('merchant_id', $merchant->id)->where('stat_date', self::DAY)->first();
+        $this->assertSame([2, '199.00'], [$statement->success_count, $statement->consumed_amount]);
+    }
+
     public function testListWithNoMatches()
     {
         $token = $this->merchantLogin($this->createMerchant());

@@ -378,6 +378,38 @@ class MerchantSmsTest extends HttpTestCase
         $this->assertSame([], $this->body($this->jsonRequest('GET', '/admin/merchants?keyword=no_such_merchant_x', $admin))['data']);
     }
 
+    public function testConsumptionWaitsForUnfinishedOrders()
+    {
+        $admin = $this->loginAs($this->createAdminWithPermissions(['merchant.view']));
+        $merchant = $this->createMerchant();
+        $this->createOrder($merchant, Order::STATUS_SUCCESS, '10.00', date('Y-m-d 10:00:00', strtotime('-3 days')));
+        $timeout = $this->createOrder($merchant, Order::STATUS_TIMEOUT, '20.00', date('Y-m-d 10:00:00', strtotime('-2 days')));
+        $this->createOrder($merchant, Order::STATUS_SUCCESS, '30.00', date('Y-m-d 10:00:00', strtotime('-1 day')));
+        $row = fn () => $this->body($this->jsonRequest('GET', '/admin/merchants?keyword=' . urlencode($merchant->name), $admin))['data'][0];
+
+        $service = make(MerchantConsumptionService::class);
+        $service->settle();
+        $settled = Merchant::find($merchant->id);
+        $this->assertSame('10.00', $settled->consumed_total, '超时单下单那天起先不结转');
+        $this->assertSame(date('Y-m-d', strtotime('-2 days')), $settled->consumed_until->toDateString());
+        $this->assertSame('40.00', $row()['total_consumed']);
+
+        // 超时单后来查到成功：结转时算进去
+        Order::where('id', $timeout->id)->update(['status' => Order::STATUS_SUCCESS]);
+        $this->assertSame('60.00', $row()['total_consumed']);
+        $service->settle();
+        $settled = Merchant::find($merchant->id);
+        $this->assertSame('60.00', $settled->consumed_total);
+        $this->assertSame(date('Y-m-d'), $settled->consumed_until->toDateString());
+
+        // 卡太久的不再等
+        $old = $this->createMerchant();
+        $this->createOrder($old, Order::STATUS_ABNORMAL, '5.00', date('Y-m-d 10:00:00', strtotime('-' . (MerchantConsumptionService::HOLD_DAYS + 1) . ' days')));
+        $this->createOrder($old, Order::STATUS_SUCCESS, '7.00', date('Y-m-d 10:00:00', strtotime('-1 day')));
+        $service->settle();
+        $this->assertSame(['7.00', date('Y-m-d')], [Merchant::find($old->id)->consumed_total, Merchant::find($old->id)->consumed_until->toDateString()]);
+    }
+
     private function mobile(): string
     {
         return $this->mobiles[] = '139' . str_pad((string) random_int(0, 99999999), 8, '0', STR_PAD_LEFT);

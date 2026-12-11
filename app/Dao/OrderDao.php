@@ -264,6 +264,21 @@ class OrderDao extends AbstractDao
     }
 
     /**
+     * 这个商户在 [$from, $to)（日期）下单、现在还没出结果的订单里最早的下单日期，没有为 null。
+     */
+    public function earliestUnfinishedDate(int $merchantId, string $from, string $to): ?string
+    {
+        $earliest = $this->newQuery()
+            ->where('merchant_id', $merchantId)
+            ->whereIn('status', Order::UNFINISHED)
+            ->where('created_at', '>=', "{$from} 00:00:00")
+            ->where('created_at', '<', "{$to} 00:00:00")
+            ->min('created_at');
+
+        return $earliest === null ? null : substr((string) $earliest, 0, 10);
+    }
+
+    /**
      * 一段时间内下单、现在还没出结果的订单数，按下单日期分组（走 (status, created_at) 索引）。
      *
      * @return array<string, int> 日期 => 未出结果数

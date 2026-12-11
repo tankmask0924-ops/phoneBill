@@ -24,6 +24,8 @@ use Hyperf\Di\Annotation\Inject;
  * - 今日消费：实时查今天下单的成功订单；
  * - 累计消费：merchants.consumed_total 存 consumed_until 之前的合计，每天 3 点结转一次（settle()），
  *   显示时再加上 consumed_until 之后的实时数，所以即使哪天没结转也是准的；
+ * - 结转范围里还有没出结果的单（超时、异常等）时，只结转到它下单那天之前，等出了结果再结转，免得后来成功的单漏算；
+ *   卡了 HOLD_DAYS 天还没出结果的不再等；
  * - 结转后订单状态又被人工改了（成功改失败、失败改成功），已结转的部分不再跟着变。
  */
 class MerchantConsumptionService extends AbstractService
@@ -31,11 +33,14 @@ class MerchantConsumptionService extends AbstractService
     #[Inject]
     protected MerchantDao $merchantDao;
 
+    /** 没出结果的单最多让结转等这么多天 */
+    public const HOLD_DAYS = 31;
+
     #[Inject]
     protected OrderDao $orderDao;
 
     /**
-     * 把今天之前的成功订单结转进 consumed_total。
+     * 把今天之前的成功订单结转进 consumed_total；有没出结果的单时只结转到它下单那天之前。
      *
      * @return int 结转了几个商户
      */
@@ -48,8 +53,13 @@ class MerchantConsumptionService extends AbstractService
             if ($from !== null && $from >= $today) {
                 continue;
             }
-            $amount = $this->orderDao->merchantSuccessAmount($cursor['id'], $from === null ? null : $from . ' 00:00:00', $today . ' 00:00:00');
-            if ($this->merchantDao->settleConsumption($cursor['id'], $from, $today, $amount)) {
+            $holdFrom = date('Y-m-d', strtotime("{$today} -" . self::HOLD_DAYS . ' days'));
+            $until = $this->orderDao->earliestUnfinishedDate($cursor['id'], max($from ?? $holdFrom, $holdFrom), $today) ?? $today;
+            if ($from !== null && $until <= $from) {
+                continue;
+            }
+            $amount = $this->orderDao->merchantSuccessAmount($cursor['id'], $from === null ? null : $from . ' 00:00:00', $until . ' 00:00:00');
+            if ($this->merchantDao->settleConsumption($cursor['id'], $from, $until, $amount)) {
                 ++$settled;
             }
         }

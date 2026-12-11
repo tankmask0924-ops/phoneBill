@@ -16,6 +16,7 @@ use App\Dao\CityDailyStatDao;
 use App\Dao\OrderDao;
 use App\Dao\ProvinceDailyStatDao;
 use App\Service\AbstractService;
+use App\Support\StaleDates;
 use Hyperf\Di\Annotation\Inject;
 
 /**
@@ -78,15 +79,6 @@ class ProvinceStatsService extends AbstractService
      */
     public function staleDates(string $from, string $to): array
     {
-        $actual = $this->orderDao->unfinishedCountByDate("{$from} 00:00:00", "{$to} 23:59:59");
-        $stale = [];
-        foreach ($this->statDao->unfinishedByDate($from, $to) as $date => $unfinished) {
-            if (($actual[$date] ?? 0) !== $unfinished) {
-                $stale[] = $date;
-            }
-        }
-        sort($stale);
-
-        return $stale;
+        return StaleDates::find($this->statDao->unfinishedByDate($from, $to), $this->orderDao->unfinishedCountByDate("{$from} 00:00:00", "{$to} 23:59:59"));
     }
 }
