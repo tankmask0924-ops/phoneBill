@@ -308,7 +308,7 @@ class OrderAdminService extends AbstractService
                 'response' => $c->response,
                 'created_at' => $c->created_at?->toDateTimeString(),
             ])->values()->all(),
-            'notify_logs' => $this->notifyLogDao->newQuery()->where('order_id', $order->id)->orderBy('id')->get()
+            'notify_logs' => $this->notifyLogDao->forOrder($order->id)
                 ->map(static fn (OrderNotifyLog $l) => [
                     'attempt_no' => $l->attempt_no,
                     'http_status' => $l->http_status,
@@ -316,7 +316,7 @@ class OrderAdminService extends AbstractService
                     'success' => $l->success,
                     'created_at' => $l->created_at?->toDateTimeString(),
                 ])->values()->all(),
-            'balance_logs' => $this->balanceLogDao->newQuery()->where('order_id', $order->id)->orderBy('id')->get()
+            'balance_logs' => $this->balanceLogDao->forOrder($order->id)
                 ->map(static fn (MerchantBalanceLog $l) => [
                     'type' => $l->type,
                     'amount' => $l->amount,

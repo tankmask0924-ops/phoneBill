@@ -60,4 +60,41 @@ class MerchantOnlinePaymentDao extends AbstractDao
     {
         return $this->newQuery()->where('merchant_id', $merchantId)->where('status', MerchantOnlinePayment::STATUS_PENDING)->exists();
     }
+
+    /**
+     * 还没到账时记下最近一次查询的时间和结果。
+     */
+    public function recordCheckWhilePending(int $id, string $message): void
+    {
+        $this->newQuery()->where('id', $id)->where('status', MerchantOnlinePayment::STATUS_PENDING)
+            ->update(['checked_at' => date('Y-m-d H:i:s'), 'check_message' => $message]);
+    }
+
+    /**
+     * 入账：未到账 / 已过期 / 已取消 → 已到账，返回是否由这次改成了已到账。
+     *
+     * @param array<string, mixed> $attrs 一起记下的到账信息
+     */
+    public function markPaid(int $id, array $attrs): bool
+    {
+        return $this->newQuery()
+            ->where('id', $id)
+            ->whereIn('status', [MerchantOnlinePayment::STATUS_PENDING, MerchantOnlinePayment::STATUS_EXPIRED, MerchantOnlinePayment::STATUS_CANCELLED])
+            ->update(['status' => MerchantOnlinePayment::STATUS_PAID] + $attrs) === 1;
+    }
+
+    /**
+     * 这些账务流水里已经入过账的（流水号 => true）。
+     *
+     * @param list<string> $accountLogIds
+     * @return array<string, true>
+     */
+    public function usedAccountLogIds(array $accountLogIds): array
+    {
+        if ($accountLogIds === []) {
+            return [];
+        }
+
+        return array_fill_keys($this->newQuery()->whereIn('account_log_id', $accountLogIds)->pluck('account_log_id')->all(), true);
+    }
 }

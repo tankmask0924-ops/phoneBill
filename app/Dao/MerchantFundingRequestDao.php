@@ -40,4 +40,14 @@ class MerchantFundingRequestDao extends AbstractDao
     {
         return $this->newQuery()->where('merchant_id', $merchantId)->where('status', MerchantFundingRequest::STATUS_PENDING)->exists();
     }
+
+    public function findForMerchant(int $merchantId, int $id): ?MerchantFundingRequest
+    {
+        return $this->newQuery()->where('merchant_id', $merchantId)->where('id', $id)->first();
+    }
+
+    public function pendingCount(): int
+    {
+        return $this->newQuery()->where('status', MerchantFundingRequest::STATUS_PENDING)->count();
+    }
 }

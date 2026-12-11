@@ -57,7 +57,7 @@ class MerchantCatalogService extends AbstractService
      */
     public function openedProducts(Merchant $merchant): array
     {
-        $opened = $this->merchantProductDao->newQuery()->where('merchant_id', $merchant->id)->where('status', 'active')->get()->keyBy('product_id');
+        $opened = $this->merchantProductDao->activeForMerchant($merchant->id);
         $prices = $this->merchantPriceDao->pricesFor($opened->pluck('id')->all());
         $products = $this->productModels($opened->keys()->all());
 
@@ -81,7 +81,7 @@ class MerchantCatalogService extends AbstractService
      */
     public function openedProductModels(Merchant $merchant): Collection
     {
-        $productIds = $this->merchantProductDao->newQuery()->where('merchant_id', $merchant->id)->where('status', 'active')->pluck('product_id')->all();
+        $productIds = $this->merchantProductDao->activeProductIds($merchant->id);
 
         return $this->productModels($productIds);
     }
@@ -98,7 +98,7 @@ class MerchantCatalogService extends AbstractService
     public function openedProductsWithStats(Merchant $merchant): array
     {
         $products = $this->openedProducts($merchant);
-        $models = $this->productDao->newQuery()->whereIn('code', array_column($products, 'product_code'))->get(['id', 'code', 'category_id'])->keyBy('code');
+        $models = $this->productDao->keyedByCode(array_column($products, 'product_code'), ['id', 'code', 'category_id']);
         $ids = $models->map(static fn (Product $p) => $p->id)->all();
         $categories = $this->categoryDao->optionsFor($models->pluck('category_id')->filter()->unique()->values()->all());
         $categoryNames = array_column($categories, 'name', 'id');
@@ -153,11 +153,6 @@ class MerchantCatalogService extends AbstractService
      */
     private function productModels(array $ids): Collection
     {
-        return $this->productDao->newQuery()
-            ->whereIn('id', $ids)
-            ->where('status', 'active')
-            ->orderBy('face_value')
-            ->orderBy('id')
-            ->get();
+        return $this->productDao->activeByIds($ids);
     }
 }

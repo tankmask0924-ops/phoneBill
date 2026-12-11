@@ -73,7 +73,7 @@ class MerchantProductAdminService extends AbstractService
     public function list(int $merchantId): array
     {
         $this->merchantAdminService->findOrFail($merchantId);
-        $rows = $this->merchantProductDao->newQuery()->where('merchant_id', $merchantId)->orderBy('id')->get()->all();
+        $rows = $this->merchantProductDao->forMerchant($merchantId);
 
         return $this->formatMany($rows);
     }
@@ -86,14 +86,7 @@ class MerchantProductAdminService extends AbstractService
     public function available(int $merchantId): array
     {
         $this->merchantAdminService->findOrFail($merchantId);
-        $opened = $this->merchantProductDao->newQuery()->where('merchant_id', $merchantId)->pluck('product_id')->all();
-        $ids = $this->productDao->newQuery()
-            ->where('status', 'active')
-            ->whereNotIn('id', $opened)
-            ->orderBy('face_value')
-            ->orderBy('id')
-            ->pluck('id')
-            ->all();
+        $ids = $this->productDao->activeIdsExcept($this->merchantProductDao->productIdsForMerchant($merchantId));
 
         return array_values(array_map(static fn (array $p) => [
             'id' => $p['id'],

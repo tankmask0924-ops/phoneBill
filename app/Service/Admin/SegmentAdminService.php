@@ -67,7 +67,7 @@ class SegmentAdminService extends AbstractService
             return $result;
         }
 
-        $products = $this->productDao->newQuery()->where('status', 'active')->orderBy('face_value')->orderBy('id')->get();
+        $products = $this->productDao->allActive();
         $candidates = $this->productRouteService->candidates($products->pluck('id')->all(), $segment->operator, $segment->province);
         $result['products'] = $products->map(static fn (Product $p) => [
             'id' => $p->id,

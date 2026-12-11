@@ -243,7 +243,7 @@ class MerchantPortalService extends AbstractService
         }
 
         return $this->presentOrders([$order])[0] + [
-            'balance_logs' => $this->balanceLogDao->newQuery()->where('merchant_id', $merchant->id)->where('order_id', $order->id)->orderBy('id')->get()
+            'balance_logs' => $this->balanceLogDao->forOrder($order->id, $merchant->id)
                 ->map(static fn (MerchantBalanceLog $l) => [
                     'type' => $l->type,
                     'amount' => $l->amount,
@@ -329,12 +329,7 @@ class MerchantPortalService extends AbstractService
     public function presentBalanceLogs(Merchant $merchant, array $logs): array
     {
         $orderIds = array_values(array_unique(array_filter(array_map(static fn (MerchantBalanceLog $l) => $l->order_id, $logs))));
-        $orders = $orderIds === [] ? [] : $this->orderDao->newQuery()
-            ->where('merchant_id', $merchant->id)
-            ->whereIn('id', $orderIds)
-            ->get(['id', 'order_no', 'merchant_order_no', 'mobile'])
-            ->keyBy('id')
-            ->all();
+        $orders = $this->orderDao->findManyForMerchant($merchant->id, $orderIds, ['id', 'order_no', 'merchant_order_no', 'mobile']);
 
         return array_map(static function (MerchantBalanceLog $l) use ($orders) {
             $order = $l->order_id ? ($orders[$l->order_id] ?? null) : null;

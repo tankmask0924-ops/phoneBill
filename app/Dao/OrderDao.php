@@ -14,6 +14,7 @@ namespace App\Dao;
 
 use App\Model\Order;
 use App\Model\OrderAttempt;
+use Hyperf\Database\Model\Collection;
 use Hyperf\DbConnection\Db;
 
 class OrderDao extends AbstractDao
@@ -179,6 +180,41 @@ class OrderDao extends AbstractDao
                 'consumed_amount' => bcadd((string) $r->consumed_amount, '0', 2),
             ])
             ->all();
+    }
+
+    /**
+     * 一段时间内下单的订单按「商品 + 运营商」汇总：订单数、成功数、失败数（商品统计用）。
+     *
+     * @return list<object{product_id: int, operator: string, order_count: int|string, success_count: int|string, failed_count: int|string}>
+     */
+    public function productOperatorTotals(string $from, string $to): array
+    {
+        return $this->newQuery()
+            ->whereBetween('created_at', [$from, $to])
+            ->groupBy('product_id', 'operator')
+            ->selectRaw("product_id, operator, count(*) as order_count, sum(status = 'success') as success_count, sum(status = 'failed') as failed_count")
+            ->toBase()
+            ->get()
+            ->all();
+    }
+
+    /**
+     * 一段时间内下单的成功订单的耗时（秒），按商品、运营商、耗时排好，逐行读（数据量大时不一次载入内存）。
+     *
+     * @return iterable<object{product_id: int, operator: string, duration: int|string}>
+     */
+    public function successDurations(string $from, string $to): iterable
+    {
+        return $this->newQuery()
+            ->whereBetween('created_at', [$from, $to])
+            ->where('status', Order::STATUS_SUCCESS)
+            ->whereNotNull('finished_at')
+            ->selectRaw('product_id, operator, greatest(timestampdiff(second, created_at, finished_at), 0) as duration')
+            ->orderBy('product_id')
+            ->orderBy('operator')
+            ->orderBy('duration')
+            ->toBase()
+            ->cursor();
     }
 
     /**
@@ -368,6 +404,42 @@ class OrderDao extends AbstractDao
     }
 
     /**
+     * 上游在充值成功后又返回失败：成功 → 异常，转人工处理单，清掉利润和完成时间、重新等手动回调（通知轮次加一）。返回是否改了。
+     */
+    public function reopenSuccessAsAbnormal(int $id): bool
+    {
+        return $this->transition($id, [Order::STATUS_SUCCESS], Order::STATUS_ABNORMAL, [
+            'manual_only' => true,
+            'profit' => null,
+            'finished_at' => null,
+            'notify_status' => Order::NOTIFY_NONE,
+            'notify_round' => Db::raw('notify_round + 1'),
+        ]);
+    }
+
+    /**
+     * 还是异常订单时才改人工处理单标记。
+     */
+    public function setManualOnlyWhileAbnormal(int $id, bool $manualOnly): void
+    {
+        $this->newQuery()->where('id', $id)->where('status', Order::STATUS_ABNORMAL)->update(['manual_only' => $manualOnly]);
+    }
+
+    /**
+     * $createdBefore 之前下单、还在待提交 / 处理中的订单（只取 id、status），超时任务用。
+     *
+     * @return Collection<int, Order>
+     */
+    public function dueForTimeout(string $createdBefore, int $limit): Collection
+    {
+        return $this->newQuery()
+            ->whereIn('status', [Order::STATUS_PENDING, Order::STATUS_PROCESSING])
+            ->where('created_at', '<=', $createdBefore)
+            ->limit($limit)
+            ->get(['id', 'status']);
+    }
+
+    /**
      * 标记撤单中（订单状态不变）：只有还在 $from 里、而且不在撤单中的才标，返回是否标上了。
      *
      * @param list<string> $from
@@ -461,5 +533,22 @@ class OrderDao extends AbstractDao
             ->distinct()
             ->pluck('mobile')
             ->all();
+    }
+
+    /**
+     * 这个商户的这些订单（只取需要的列），按 id 作键；别的商户的订单不会查出来。
+     *
+     * @param list<int> $ids
+     * @param list<string> $columns
+     * @return array<int, Order>
+     */
+    public function findManyForMerchant(int $merchantId, array $ids, array $columns = ['*']): array
+    {
+        return $ids === [] ? [] : $this->newQuery()->where('merchant_id', $merchantId)->whereIn('id', $ids)->get($columns)->keyBy('id')->all();
+    }
+
+    public function countWithStatus(string $status): int
+    {
+        return $this->newQuery()->where('status', $status)->count();
     }
 }

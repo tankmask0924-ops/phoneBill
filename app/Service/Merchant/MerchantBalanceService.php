@@ -63,7 +63,7 @@ class MerchantBalanceService extends AbstractService
         if (! $ignoreCredit && bccomp($amount, '0', 2) < 0 && bccomp($after, bcmul($credit, '-1', 2), 2) < 0) {
             throw new InsufficientBalanceException($merchant->balance, bcmul($amount, '-1', 2), bcadd($credit, '0', 2));
         }
-        $this->merchantDao->newQuery()->where('id', $merchantId)->update(['balance' => $after]);
+        $this->merchantDao->updateColumns($merchantId, ['balance' => $after]);
 
         return $this->balanceLogDao->create([
             'merchant_id' => $merchantId,

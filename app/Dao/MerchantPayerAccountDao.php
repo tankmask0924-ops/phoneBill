@@ -13,6 +13,7 @@ declare(strict_types=1);
 namespace App\Dao;
 
 use App\Model\MerchantPayerAccount;
+use Hyperf\Database\Model\Collection;
 
 class MerchantPayerAccountDao extends AbstractDao
 {
@@ -31,5 +32,30 @@ class MerchantPayerAccountDao extends AbstractDao
     public function transition(int $id, string $from, string $to, array $attrs = []): bool
     {
         return $this->newQuery()->where('id', $id)->where('status', $from)->update(['status' => $to] + $attrs) === 1;
+    }
+
+    /**
+     * 商户的付款账号，新的在前。
+     *
+     * @return Collection<int, MerchantPayerAccount>
+     */
+    public function forMerchant(int $merchantId): Collection
+    {
+        return $this->newQuery()->where('merchant_id', $merchantId)->orderByDesc('id')->get();
+    }
+
+    public function countForMerchant(int $merchantId): int
+    {
+        return $this->newQuery()->where('merchant_id', $merchantId)->count();
+    }
+
+    public function findForMerchant(int $merchantId, int $id): ?MerchantPayerAccount
+    {
+        return $this->newQuery()->where('merchant_id', $merchantId)->where('id', $id)->first();
+    }
+
+    public function pendingCount(): int
+    {
+        return $this->newQuery()->where('status', MerchantPayerAccount::STATUS_PENDING)->count();
     }
 }

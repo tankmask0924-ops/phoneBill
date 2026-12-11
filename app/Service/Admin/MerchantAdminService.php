@@ -109,12 +109,7 @@ class MerchantAdminService extends AbstractService
 
         $total = (clone $builder)->count();
         $merchants = $builder->orderByDesc('id')->forPage($page, $perPage)->get();
-        $productCounts = $this->merchantProductDao->newQuery()
-            ->whereIn('merchant_id', $merchants->pluck('id')->all())
-            ->where('status', 'active')
-            ->selectRaw('merchant_id, count(*) as n')
-            ->groupBy('merchant_id')
-            ->pluck('n', 'merchant_id');
+        $productCounts = $this->merchantProductDao->activeCountsByMerchant($merchants->pluck('id')->all());
         $consumption = $this->consumptionService->totals($merchants);
 
         return [

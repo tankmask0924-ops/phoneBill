@@ -165,10 +165,7 @@ class AlipayTransferService extends AbstractService
         }
         $message = $this->tryCredit($p);
         if ($message !== null) {
-            $this->paymentDao->newQuery()
-                ->where('id', $p->id)
-                ->where('status', MerchantOnlinePayment::STATUS_PENDING)
-                ->update(['checked_at' => date('Y-m-d H:i:s'), 'check_message' => $message]);
+            $this->paymentDao->recordCheckWhilePending($p->id, $message);
         }
 
         return $this->paymentDao->find($p->id);
@@ -225,31 +222,27 @@ class AlipayTransferService extends AbstractService
         $amount = isset($entry['amount']) ? (string) $entry['amount'] : $p->pay_amount;
         try {
             return Db::transaction(function () use ($p, $entry, $amount, $confirmType, $adminUserId, $remark) {
-                $ok = $this->paymentDao->newQuery()
-                    ->where('id', $p->id)
-                    ->whereIn('status', [MerchantOnlinePayment::STATUS_PENDING, MerchantOnlinePayment::STATUS_EXPIRED, MerchantOnlinePayment::STATUS_CANCELLED])
-                    ->update([
-                        'status' => MerchantOnlinePayment::STATUS_PAID,
-                        'pay_amount' => $amount,
-                        'paid_at' => date('Y-m-d H:i:s'),
-                        'checked_at' => date('Y-m-d H:i:s'),
-                        'check_message' => null,
-                        'confirm_type' => $confirmType,
-                        'account_log_id' => $entry['account_log_id'] ?? null,
-                        // 改版前的单没有订单号，用流水上的；填了订单号的单流水上的就是这个
-                        'alipay_order_no' => $p->alipay_order_no ?? $entry['alipay_order_no'] ?? null,
-                        'payer_account' => $entry['payer_account'] ?? null,
-                        'trans_memo' => $entry['memo'] ?? null,
-                        'trans_at' => $entry['trans_at'] ?? null,
-                        'remark' => $remark,
-                        'confirmed_by' => $adminUserId,
-                    ]) === 1;
+                $ok = $this->paymentDao->markPaid($p->id, [
+                    'pay_amount' => $amount,
+                    'paid_at' => date('Y-m-d H:i:s'),
+                    'checked_at' => date('Y-m-d H:i:s'),
+                    'check_message' => null,
+                    'confirm_type' => $confirmType,
+                    'account_log_id' => $entry['account_log_id'] ?? null,
+                    // 改版前的单没有订单号，用流水上的；填了订单号的单流水上的就是这个
+                    'alipay_order_no' => $p->alipay_order_no ?? $entry['alipay_order_no'] ?? null,
+                    'payer_account' => $entry['payer_account'] ?? null,
+                    'trans_memo' => $entry['memo'] ?? null,
+                    'trans_at' => $entry['trans_at'] ?? null,
+                    'remark' => $remark,
+                    'confirmed_by' => $adminUserId,
+                ]);
                 if (! $ok) {
                     return false;
                 }
                 $note = $confirmType === MerchantOnlinePayment::CONFIRM_AUTO ? '自动到账' : '后台确认入账';
                 $log = $this->balanceService->change($p->merchant_id, MerchantBalanceLog::TYPE_RECHARGE, $amount, null, "支付宝转账 {$p->order_no} {$note}", $adminUserId);
-                $this->paymentDao->newQuery()->where('id', $p->id)->update(['balance_log_id' => $log->id]);
+                $this->paymentDao->updateColumns($p->id, ['balance_log_id' => $log->id]);
                 $this->logger()->info('支付宝转账入账', ['order_no' => $p->order_no, 'merchant_id' => $p->merchant_id, 'amount' => $amount, 'confirm_type' => $confirmType, 'account_log_id' => $entry['account_log_id'] ?? null]);
 
                 return true;
@@ -428,12 +421,7 @@ class AlipayTransferService extends AbstractService
      */
     private function usedLogIds(array $entries): array
     {
-        $ids = array_column($entries, 'account_log_id');
-        if ($ids === []) {
-            return [];
-        }
-
-        return array_fill_keys($this->paymentDao->newQuery()->whereIn('account_log_id', $ids)->pluck('account_log_id')->all(), true);
+        return $this->paymentDao->usedAccountLogIds(array_column($entries, 'account_log_id'));
     }
 
     private function logger(): LoggerInterface

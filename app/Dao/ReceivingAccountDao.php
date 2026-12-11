@@ -13,6 +13,7 @@ declare(strict_types=1);
 namespace App\Dao;
 
 use App\Model\ReceivingAccount;
+use Hyperf\Database\Model\Collection;
 
 class ReceivingAccountDao extends AbstractDao
 {
@@ -21,5 +22,16 @@ class ReceivingAccountDao extends AbstractDao
     public function find(int $id): ?ReceivingAccount
     {
         return ReceivingAccount::find($id);
+    }
+
+    /**
+     * 其中启用着的收款账户，按 id 排。
+     *
+     * @param list<int> $ids
+     * @return Collection<int, ReceivingAccount>
+     */
+    public function activeByIds(array $ids): Collection
+    {
+        return $this->newQuery()->whereIn('id', $ids)->where('status', ReceivingAccount::STATUS_ACTIVE)->orderBy('id')->get();
     }
 }

@@ -80,7 +80,7 @@ class MerchantFundingService extends AbstractService
      */
     public function payerAccounts(Merchant $merchant): array
     {
-        return $this->payerDao->newQuery()->where('merchant_id', $merchant->id)->orderByDesc('id')->get()
+        return $this->payerDao->forMerchant($merchant->id)
             ->map(fn (MerchantPayerAccount $a) => $this->formatPayer($a))->values()->all();
     }
 
@@ -91,7 +91,7 @@ class MerchantFundingService extends AbstractService
     public function createPayer(Merchant $merchant, MerchantUser $user, array $data): array
     {
         $attrs = $this->rules->validate($data);
-        if ($this->payerDao->newQuery()->where('merchant_id', $merchant->id)->count() >= self::MAX_PAYER_ACCOUNTS) {
+        if ($this->payerDao->countForMerchant($merchant->id) >= self::MAX_PAYER_ACCOUNTS) {
             throw new HttpException(422, '付款账号最多 ' . self::MAX_PAYER_ACCOUNTS . ' 个，请修改或删除不用的');
         }
         $account = $this->payerDao->create($attrs + ['merchant_id' => $merchant->id, 'status' => MerchantPayerAccount::STATUS_PENDING]);
@@ -139,7 +139,7 @@ class MerchantFundingService extends AbstractService
             return [];
         }
 
-        return $this->receivingDao->newQuery()->whereIn('id', $ids)->where('status', ReceivingAccount::STATUS_ACTIVE)->orderBy('id')->get()
+        return $this->receivingDao->activeByIds($ids)
             ->map(static fn (ReceivingAccount $a) => ['id' => $a->id] + PaymentAccountRules::present($a->type, $a->account_name, $a->account_no, $a->bank_name) + ['remark' => $a->remark])
             ->values()->all();
     }
@@ -186,7 +186,7 @@ class MerchantFundingService extends AbstractService
      */
     public function request(Merchant $merchant, int $id): array
     {
-        $r = $this->requestDao->newQuery()->where('merchant_id', $merchant->id)->where('id', $id)->first();
+        $r = $this->requestDao->findForMerchant($merchant->id, $id);
         if ($r === null) {
             throw new HttpException(404, '加款申请不存在');
         }
@@ -205,7 +205,7 @@ class MerchantFundingService extends AbstractService
             throw new HttpException(422, '单笔加款金额不能超过 1000 万');
         }
         $payer = is_numeric($data['payer_account_id'] ?? null)
-            ? $this->payerDao->newQuery()->where('merchant_id', $merchant->id)->where('id', (int) $data['payer_account_id'])->first()
+            ? $this->payerDao->findForMerchant($merchant->id, (int) $data['payer_account_id'])
             : null;
         if ($payer === null || $payer->status !== MerchantPayerAccount::STATUS_APPROVED) {
             throw new HttpException(422, '请选择审核通过的付款账号');
@@ -244,7 +244,7 @@ class MerchantFundingService extends AbstractService
 
     private function findPayer(Merchant $merchant, int $id): MerchantPayerAccount
     {
-        $account = $this->payerDao->newQuery()->where('merchant_id', $merchant->id)->where('id', $id)->first();
+        $account = $this->payerDao->findForMerchant($merchant->id, $id);
         if ($account === null) {
             throw new HttpException(404, '付款账号不存在');
         }

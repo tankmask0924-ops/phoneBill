@@ -13,6 +13,7 @@ declare(strict_types=1);
 namespace App\Dao;
 
 use App\Model\Product;
+use Hyperf\Database\Model\Collection;
 
 class ProductDao extends AbstractDao
 {
@@ -108,5 +109,55 @@ class ProductDao extends AbstractDao
         return $this->newQuery()->whereIn('category_id', $categoryIds)->groupBy('category_id')
             ->selectRaw('category_id, count(*) as total')->pluck('total', 'category_id')
             ->map(static fn ($n) => (int) $n)->all();
+    }
+
+    public function findByCode(string $code): ?Product
+    {
+        return $this->newQuery()->where('code', $code)->first();
+    }
+
+    /**
+     * 按商品编码查（只取需要的列），编码作键。
+     *
+     * @param list<string> $codes
+     * @param list<string> $columns
+     * @return Collection<string, Product>
+     */
+    public function keyedByCode(array $codes, array $columns = ['*']): Collection
+    {
+        return $this->newQuery()->whereIn('code', $codes)->get($columns)->keyBy('code');
+    }
+
+    /**
+     * 其中上架的商品，按面值、id 排。
+     *
+     * @param list<int> $ids
+     * @return Collection<int, Product>
+     */
+    public function activeByIds(array $ids): Collection
+    {
+        return $this->newQuery()->whereIn('id', $ids)->where('status', 'active')->orderBy('face_value')->orderBy('id')->get();
+    }
+
+    /**
+     * 上架商品里不在 $exceptIds 里的 id，按面值、id 排。
+     *
+     * @param list<int> $exceptIds
+     * @return list<int>
+     */
+    public function activeIdsExcept(array $exceptIds): array
+    {
+        return $this->newQuery()->where('status', 'active')->whereNotIn('id', $exceptIds)->orderBy('face_value')->orderBy('id')
+            ->pluck('id')->map(static fn ($v) => (int) $v)->all();
+    }
+
+    /**
+     * 全部上架商品，按面值、id 排。
+     *
+     * @return Collection<int, Product>
+     */
+    public function allActive(): Collection
+    {
+        return $this->newQuery()->where('status', 'active')->orderBy('face_value')->orderBy('id')->get();
     }
 }

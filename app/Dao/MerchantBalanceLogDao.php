@@ -13,6 +13,7 @@ declare(strict_types=1);
 namespace App\Dao;
 
 use App\Model\MerchantBalanceLog;
+use Hyperf\Database\Model\Collection;
 
 class MerchantBalanceLogDao extends AbstractDao
 {
@@ -71,6 +72,20 @@ class MerchantBalanceLogDao extends AbstractDao
     public function afterSaleRefundsForMerchant(int $merchantId, string $from, string $to): array
     {
         return $this->logsOf(MerchantBalanceLog::TYPE_AFTER_SALE_REFUND, $merchantId, $from, $to);
+    }
+
+    /**
+     * 一笔订单的资金流水（扣款、退款等），按先后；传了商户 id 时只看这个商户的。
+     *
+     * @return Collection<int, MerchantBalanceLog>
+     */
+    public function forOrder(int $orderId, ?int $merchantId = null): Collection
+    {
+        return $this->newQuery()
+            ->when($merchantId !== null, static fn ($q) => $q->where('merchant_id', $merchantId))
+            ->where('order_id', $orderId)
+            ->orderBy('id')
+            ->get();
     }
 
     /**

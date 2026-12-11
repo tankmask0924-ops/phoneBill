@@ -12,6 +12,7 @@ declare(strict_types=1);
 
 namespace App\Service\Maintenance;
 
+use App\Dao\DataCleanupDao;
 use App\Service\AbstractService;
 use App\Service\Merchant\MerchantPriceService;
 use App\Service\Product\ProductRouteService;
@@ -53,6 +54,9 @@ class DataCleanupService extends AbstractService
     ];
 
     #[Inject]
+    protected DataCleanupDao $cleanupDao;
+
+    #[Inject]
     protected ProductRouteService $routeService;
 
     #[Inject]
@@ -68,13 +72,8 @@ class DataCleanupService extends AbstractService
      */
     public function counts(): array
     {
-        $counts = [];
-        foreach (array_keys(self::TABLES) as $table) {
-            $counts[$table] = Db::table($table)->count();
-        }
-        $counts['merchants_with_balance'] = Db::table('merchants')->where('balance', '<>', 0)->count();
-
-        return $counts;
+        return $this->cleanupDao->tableCounts(array_keys(self::TABLES))
+            + ['merchants_with_balance' => $this->cleanupDao->merchantsWithBalanceCount()];
     }
 
     /**
@@ -84,19 +83,8 @@ class DataCleanupService extends AbstractService
      */
     public function clean(): array
     {
-        $deleted = Db::transaction(function () {
-            $deleted = [];
-            foreach (array_keys(self::TABLES) as $table) {
-                $deleted[$table] = Db::table($table)->delete();
-            }
-            // 资金流水删光了，已入账的加款申请不再指向流水；申请记录本身保留
-            Db::table('merchant_funding_requests')->whereNotNull('balance_log_id')->update(['balance_log_id' => null]);
-            $deleted['merchants_with_balance'] = Db::table('merchants')->where('balance', '<>', 0)->update(['balance' => 0]);
-            // 订单删光了，累计消费从今天重新算
-            Db::table('merchants')->update(['consumed_total' => 0, 'consumed_until' => date('Y-m-d')]);
-
-            return $deleted;
-        });
+        $deleted = Db::transaction(fn () => $this->cleanupDao->deleteAll(array_keys(self::TABLES))
+            + ['merchants_with_balance' => $this->cleanupDao->resetMerchantFunds()]);
         $this->routeService->flushConfig();
         $this->priceService->flush();
         $this->loggerFactory->get('maintenance')->warning('已清理订单和商品数据', $deleted);

@@ -22,8 +22,6 @@ use App\Dao\ProvinceDailyStatDao;
 use App\Dao\ProvinceProductDailyStatDao;
 use App\Dao\SupplierDao;
 use App\Enum\Operator;
-use App\Model\MerchantFundingRequest;
-use App\Model\MerchantPayerAccount;
 use App\Model\Order;
 use App\Service\AbstractService;
 use App\Service\Product\ProductStatsService;
@@ -81,8 +79,8 @@ class DashboardAdminService extends AbstractService
     public function todos(): array
     {
         return [
-            'pending_payer_accounts' => $this->payerDao->newQuery()->where('status', MerchantPayerAccount::STATUS_PENDING)->count(),
-            'pending_funding_requests' => $this->requestDao->newQuery()->where('status', MerchantFundingRequest::STATUS_PENDING)->count(),
+            'pending_payer_accounts' => $this->payerDao->pendingCount(),
+            'pending_funding_requests' => $this->requestDao->pendingCount(),
         ];
     }
 
@@ -94,8 +92,8 @@ class DashboardAdminService extends AbstractService
     public function orderTodos(): array
     {
         return [
-            'abnormal_orders' => $this->orderDao->newQuery()->where('status', Order::STATUS_ABNORMAL)->count(),
-            'held_orders' => $this->orderDao->newQuery()->where('status', Order::STATUS_HELD)->count(),
+            'abnormal_orders' => $this->orderDao->countWithStatus(Order::STATUS_ABNORMAL),
+            'held_orders' => $this->orderDao->countWithStatus(Order::STATUS_HELD),
         ];
     }
 
@@ -120,7 +118,7 @@ class DashboardAdminService extends AbstractService
         return [
             'total' => [
                 'sales' => bcadd($history['success_amount'], $today['sales'], 2),
-                'merchant_count' => $this->merchantDao->newQuery()->count(),
+                'merchant_count' => $this->merchantDao->count(),
                 'order_count' => $history['order_count'] + $today['order_count'],
                 'profit' => bcadd($history['profit'], $today['profit'], 2),
             ],

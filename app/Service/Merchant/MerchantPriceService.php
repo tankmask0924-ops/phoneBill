@@ -45,7 +45,7 @@ class MerchantPriceService extends AbstractService
     #[Cacheable(prefix: 'merchant_price', value: '#{merchantId}:#{productCode}', ttl: 300)]
     public function quote(int $merchantId, string $productCode): ?array
     {
-        $product = $this->productDao->newQuery()->where('code', $productCode)->first();
+        $product = $this->productDao->findByCode($productCode);
         if ($product === null) {
             return null;
         }

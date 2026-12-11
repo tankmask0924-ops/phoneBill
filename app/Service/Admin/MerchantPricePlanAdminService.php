@@ -186,7 +186,7 @@ class MerchantPricePlanAdminService extends AbstractService
         if (count($items) > self::MAX_ITEMS) {
             throw new HttpException(422, '一个计划最多 ' . self::MAX_ITEMS . ' 项');
         }
-        $opened = $this->merchantProductDao->newQuery()->where('merchant_id', $merchantId)->pluck('product_id')->map(static fn ($v) => (int) $v)->all();
+        $opened = $this->merchantProductDao->productIdsForMerchant($merchantId);
         $products = $this->productAdminService->describe($opened);
         $result = [];
         foreach ($items as $item) {
@@ -264,7 +264,7 @@ class MerchantPricePlanAdminService extends AbstractService
         if ($productIds === []) {
             return [];
         }
-        $opened = $this->merchantProductDao->newQuery()->where('merchant_id', $merchantId)->whereIn('product_id', $productIds)->pluck('product_id', 'id')->all();
+        $opened = $this->merchantProductDao->idsForProducts($merchantId, $productIds);
         $result = [];
         foreach ($this->priceDao->pricesFor(array_map('intval', array_keys($opened))) as $merchantProductId => $prices) {
             $result[(int) $opened[$merchantProductId]] = $prices;

@@ -51,4 +51,31 @@ abstract class AbstractDao
     {
         return (bool) $this->model::destroy($id);
     }
+
+    /**
+     * 按 id 直接改几列：一条 UPDATE，不查模型、不触发模型事件（和 update() 不同）。返回影响的行数。
+     *
+     * @param array<string, mixed> $values
+     */
+    public function updateColumns(int $id, array $values): int
+    {
+        return $this->newQuery()->where('id', $id)->update($values);
+    }
+
+    /**
+     * 一批 id 对应的模型，按 id 作键；没有 id 时不查库。
+     *
+     * @param list<int> $ids
+     * @param list<string> $columns
+     * @return array<int, Model>
+     */
+    public function findManyById(array $ids, array $columns = ['*']): array
+    {
+        return $ids === [] ? [] : $this->newQuery()->whereIn('id', $ids)->get($columns)->keyBy('id')->all();
+    }
+
+    public function count(): int
+    {
+        return $this->newQuery()->count();
+    }
 }

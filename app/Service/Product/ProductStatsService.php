@@ -14,7 +14,6 @@ namespace App\Service\Product;
 
 use App\Dao\OrderDao;
 use App\Dao\ProductDailyStatDao;
-use App\Model\Order;
 use App\Service\AbstractService;
 use App\Support\StaleDates;
 use Hyperf\Di\Annotation\Inject;
@@ -46,12 +45,7 @@ class ProductStatsService extends AbstractService
     {
         $from = "{$date} 00:00:00";
         $to = "{$date} 23:59:59";
-        $groups = $this->orderDao->newQuery()
-            ->whereBetween('created_at', [$from, $to])
-            ->groupBy('product_id', 'operator')
-            ->selectRaw("product_id, operator, count(*) as order_count, sum(status = 'success') as success_count, sum(status = 'failed') as failed_count")
-            ->toBase()
-            ->get();
+        $groups = $this->orderDao->productOperatorTotals($from, $to);
         $durations = $this->durations($from, $to);
 
         $now = date('Y-m-d H:i:s');
@@ -109,18 +103,8 @@ class ProductStatsService extends AbstractService
      */
     private function durations(string $from, string $to): array
     {
-        $cursor = $this->orderDao->newQuery()
-            ->whereBetween('created_at', [$from, $to])
-            ->where('status', Order::STATUS_SUCCESS)
-            ->whereNotNull('finished_at')
-            ->selectRaw('product_id, operator, greatest(timestampdiff(second, created_at, finished_at), 0) as duration')
-            ->orderBy('product_id')
-            ->orderBy('operator')
-            ->orderBy('duration')
-            ->toBase()
-            ->cursor();
         $result = [];
-        foreach ($cursor as $row) {
+        foreach ($this->orderDao->successDurations($from, $to) as $row) {
             $result[$row->product_id . '|' . $row->operator][] = (int) $row->duration;
         }
 

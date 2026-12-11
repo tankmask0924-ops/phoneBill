@@ -111,6 +111,16 @@ class OrderAttemptDao extends AbstractDao
     }
 
     /**
+     * 还在处理中才改（状态不变），返回是否改了。
+     *
+     * @param array<string, mixed> $values
+     */
+    public function updateWhileProcessing(int $id, array $values): bool
+    {
+        return $this->newQuery()->where('id', $id)->where('status', OrderAttempt::STATUS_PROCESSING)->update($values) === 1;
+    }
+
+    /**
      * 提交超过一段时间还没结果、且距离上次查单也超过间隔的尝试，按提交时间排。
      *
      * @return Collection<int, OrderAttempt>

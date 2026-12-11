@@ -178,7 +178,7 @@ class MerchantStatementService extends AbstractService
     {
         $logs = $this->balanceLogDao->afterSaleRefundsForMerchant($merchant->id, $from, $to);
         $orderIds = array_values(array_unique(array_filter(array_map(static fn (MerchantBalanceLog $l) => $l->order_id, $logs))));
-        $orders = $orderIds === [] ? [] : $this->orderDao->newQuery()->whereIn('id', $orderIds)->get(['id', 'order_no', 'merchant_order_no', 'mobile'])->keyBy('id')->all();
+        $orders = $this->orderDao->findManyById($orderIds, ['id', 'order_no', 'merchant_order_no', 'mobile']);
 
         return array_map(static fn (MerchantBalanceLog $l) => [
             'id' => $l->id,

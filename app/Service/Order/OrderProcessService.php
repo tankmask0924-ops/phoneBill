@@ -156,7 +156,7 @@ class OrderProcessService extends AbstractService
 
                 $order = $this->orderDao->find($order->id);
                 $result = $this->gateway->recharge($order, $attempt);
-                $this->attemptDao->newQuery()->where('id', $attempt->id)->update([
+                $this->attemptDao->updateColumns($attempt->id, [
                     'request' => $result->request,
                     'response' => $result->response,
                 ]);
@@ -282,7 +282,7 @@ class OrderProcessService extends AbstractService
                 break;
             case RechargeStatus::Processing:
                 if ($extra !== []) {
-                    $this->attemptDao->newQuery()->where('id', $attempt->id)->where('status', OrderAttempt::STATUS_PROCESSING)->update($extra);
+                    $this->attemptDao->updateWhileProcessing($attempt->id, $extra);
                 }
                 break;
         }
@@ -504,7 +504,7 @@ class OrderProcessService extends AbstractService
     public function recordQuery(int $attemptId, RechargeResult $result, string $messagePrefix = ''): void
     {
         $message = $result->message === null ? null : $messagePrefix . $result->message;
-        $this->attemptDao->newQuery()->where('id', $attemptId)->update([
+        $this->attemptDao->updateColumns($attemptId, [
             'last_queried_at' => date('Y-m-d H:i:s'),
             'query_status' => $result->status->value,
             'query_message' => $message === null ? null : mb_substr($message, 0, 255),
@@ -524,11 +524,7 @@ class OrderProcessService extends AbstractService
     public function markTimeout(int $limit = 500): int
     {
         $minutes = $this->orderSettingService->timeoutMinutes();
-        $rows = $this->orderDao->newQuery()
-            ->whereIn('status', [Order::STATUS_PENDING, Order::STATUS_PROCESSING])
-            ->where('created_at', '<=', date('Y-m-d H:i:s', time() - $minutes * 60))
-            ->limit($limit)
-            ->get(['id', 'status']);
+        $rows = $this->orderDao->dueForTimeout(date('Y-m-d H:i:s', time() - $minutes * 60), $limit);
         $count = 0;
         foreach ($rows as $row) {
             $to = $row->status === Order::STATUS_PROCESSING ? Order::STATUS_TIMEOUT : Order::STATUS_ABNORMAL;
@@ -622,16 +618,10 @@ class OrderProcessService extends AbstractService
         }
         $reason = '上游在充值成功后又返回失败，订单转异常人工处理' . ($result->message ? "：{$result->message}" : '');
         $changed = Db::transaction(function () use ($order, $attempt, $reason) {
-            if (! $this->orderDao->transition($order->id, [Order::STATUS_SUCCESS], Order::STATUS_ABNORMAL, [
-                'manual_only' => true,
-                'profit' => null,
-                'finished_at' => null,
-                'notify_status' => Order::NOTIFY_NONE,
-                'notify_round' => Db::raw('notify_round + 1'),
-            ])) {
+            if (! $this->orderDao->reopenSuccessAsAbnormal($order->id)) {
                 return false;
             }
-            $this->attemptDao->newQuery()->where('id', $attempt->id)->update(['message' => mb_substr($reason, 0, 255)]);
+            $this->attemptDao->updateColumns($attempt->id, ['message' => mb_substr($reason, 0, 255)]);
 
             return true;
         });
@@ -677,11 +667,11 @@ class OrderProcessService extends AbstractService
             return true;
         }
         // 先取消人工处理单标记，fail() 才会通知商户；这期间订单被别处改了状态就还原标记
-        $this->orderDao->newQuery()->where('id', $order->id)->where('status', Order::STATUS_ABNORMAL)->update(['manual_only' => false]);
+        $this->orderDao->setManualOnlyWhileAbnormal($order->id, false);
         if ($this->fail($order, [Order::STATUS_ABNORMAL], $reason)) {
             $this->logger()->info('异常订单人工查单上游查不到订单，置为失败并通知商户', ['order_id' => $order->id, 'attempt_no' => $attempt->attempt_no]);
         } else {
-            $this->orderDao->newQuery()->where('id', $order->id)->where('status', Order::STATUS_ABNORMAL)->update(['manual_only' => $order->manual_only]);
+            $this->orderDao->setManualOnlyWhileAbnormal($order->id, (bool) $order->manual_only);
         }
 
         return true;
