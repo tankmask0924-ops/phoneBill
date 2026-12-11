@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import StatusTag from '@/components/StatusTag.vue'
+import { writeClipboard } from '@/utils/clipboard'
 import { formatDuration, recentDays } from '@/utils/date'
 import { usePagedList } from '@/utils/paged'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { ArrowDown, DocumentCopy, Download } from '@element-plus/icons-vue'
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import {
   type BatchQueryResult,
@@ -16,21 +17,13 @@ import {
   type OrderDetail,
   type OrderFilterOptions,
   type OrderSummary,
-  type QueryAttemptResult,
   type ResubmitSupplier,
   type ResupplyOption,
 } from '@/api/order'
-import type { OperatorCode } from '@/api/product'
 import {
-  attemptStatusLabels,
-  balanceTypeLabels,
-  cancelRecordStatusLabels,
-  cancelSourceLabels,
   cancelStatusLabels,
   httpCallLabel,
-  type LabelItem,
   labelOf,
-  notifyStatusLabels,
   operatorLabels,
   orderSourceLabels,
   orderStatusLabels,
@@ -39,6 +32,12 @@ import {
 } from '@/utils/labels'
 import { usePermissionStore } from '@/stores/permission'
 import { useTodoStore } from '@/stores/todo'
+import BatchQueryResultDialog from './components/BatchQueryResultDialog.vue'
+import ManualNotifyDialog from './components/ManualNotifyDialog.vue'
+import OrderDetailDrawer from './components/OrderDetailDrawer.vue'
+import QueryResultDialog, { type QueryResultView } from './components/QueryResultDialog.vue'
+import ResubmitDialog from './components/ResubmitDialog.vue'
+import ResupplyDialog from './components/ResupplyDialog.vue'
 
 /** 异常订单页固定只看 abnormal，等待处理页固定只看 held，撤单订单页只看申请过撤单的 */
 const props = defineProps<{ abnormal?: boolean; held?: boolean; cancelled?: boolean }>()
@@ -249,33 +248,7 @@ async function askRemark(title: string, message: string): Promise<string | null>
 
 // ---- 单笔向供应商查单（详情里点）----
 const queryResultVisible = ref(false)
-const queryResult = ref<{
-  orderNo: string
-  statusBefore: string
-  statusAfter: string
-  next: string
-  rows: (QueryAttemptResult & {
-    supplier_name: string | null
-    call: LabelItem | null
-    outcome: LabelItem
-    /** 这次查单发给上游的请求和上游的返回（查单后记在提交上） */
-    request: string | null
-    response: string | null
-  })[]
-} | null>(null)
-
-/** 报文是 JSON 的按缩进排好，方便看；不是 JSON 的原样显示 */
-function prettyPayload(raw: string | null): string {
-  if (raw === null || raw === '') {
-    return '（无）'
-  }
-  try {
-    const parsed: unknown = JSON.parse(raw)
-    return typeof parsed === 'object' && parsed !== null ? JSON.stringify(parsed, null, 2) : raw
-  } catch {
-    return raw
-  }
-}
+const queryResult = ref<QueryResultView | null>(null)
 
 /** 查单后告诉管理员供应商返回了什么、订单接下来怎么处理 */
 async function query() {
@@ -327,14 +300,6 @@ async function query() {
     })),
   }
   queryResultVisible.value = true
-}
-
-/** 查单结果「下一步」提示的颜色 */
-function queryNextType(status: string): 'success' | 'warning' | 'info' | 'error' {
-  if (status === 'success') {
-    return 'success'
-  }
-  return status === 'failed' ? 'error' : status === 'abnormal' || status === 'held' ? 'warning' : 'info'
 }
 
 /** 改失败实际退多少：售后退过的不重复退 */
@@ -458,67 +423,27 @@ async function batchQuery() {
   }
 }
 
-/** 接口通不通：和详情里的查单弹窗一样 */
-function httpLabel(status: number | null): string {
-  if (status === null) {
-    return ''
-  }
-  return status === 0 ? '接口不通' : status >= 200 && status < 300 ? '' : `HTTP ${status}`
-}
-
 // ---- 手动回调（单笔从详情进，批量从列表勾选进）----
 const notifyVisible = ref(false)
 const notifyOrders = ref<Order[]>([])
-const notifyForm = ref<{ result: NotifyResult | undefined; remark: string }>({ result: undefined, remark: '' })
 /** 从详情打开的单笔回调：完成后刷新详情 */
 const notifyFromDetail = ref(false)
 
 function openNotify(orders: Order[], fromDetail: boolean) {
   notifyOrders.value = orders
   notifyFromDetail.value = fromDetail
-  notifyForm.value = { result: undefined, remark: '' }
   notifyVisible.value = true
 }
 
-/** 按选的结果，告诉管理员这些订单会怎么变 */
-const notifyEffects = computed(() => {
-  const result = notifyForm.value.result
-  if (!result) {
-    return []
-  }
-  const count = (statuses: string[]) => notifyOrders.value.filter((o) => statuses.includes(o.status)).length
-  const unfinished = count(['pending', 'processing', 'abnormal', 'timeout', 'held'])
-  const lines: string[] = []
-  if (result === 'success') {
-    if (unfinished) lines.push(`${unfinished} 笔没出结果的改为成功（按最后一次提交的供应商和成本记账），不动余额`)
-    if (count(['failed'])) lines.push(`${count(['failed'])} 笔失败（已退款）的改为成功，重新扣商户的款，余额不够的会处理不了`)
-  } else {
-    if (unfinished) lines.push(`${unfinished} 笔没出结果的改为失败，退款给商户`)
-    if (count(['success'])) lines.push(`${count(['success'])} 笔成功的改为失败（冲正），退款给商户，需要冲正权限`)
-  }
-  const same = count([result])
-  const refunded = notifyOrders.value.filter((o) => Number(o.after_sale_refund) > 0).length
-  if (refunded) lines.push(`${refunded} 笔有过售后退款，只退 / 只扣剩下的部分，不会重复退款`)
-  if (same) lines.push(`${same} 笔已经是${result === 'success' ? '成功' : '失败'}，只推送，不动余额`)
-  lines.push('推送给商户后没收到 success 会按间隔重试；之后上游再来的结果只记录，不会再改订单和推给商户')
-  return lines
-})
-
-async function submitNotify() {
-  const { result, remark } = notifyForm.value
-  if (!result || !remark.trim()) {
-    ElMessage.warning('请选择回调成功还是失败，并填写备注')
-    return
-  }
-  notifyVisible.value = false
+async function submitNotify(result: NotifyResult, remark: string) {
   if (notifyFromDetail.value) {
-    await act(() => orderApi.manualNotify(detail.value!.id, result, remark.trim()), '已按选的结果回调商户')
+    await act(() => orderApi.manualNotify(detail.value!.id, result, remark), '已按选的结果回调商户')
     return
   }
   acting.value = true
   let outcome
   try {
-    outcome = await orderApi.batchNotify(notifyOrders.value.map((o) => o.id), result, remark.trim())
+    outcome = await orderApi.batchNotify(notifyOrders.value.map((o) => o.id), result, remark)
     await reload()
   } finally {
     acting.value = false
@@ -554,39 +479,6 @@ async function copySelected(field: CopyField) {
   }
 }
 
-/** 详情里复制这笔订单的手机号 */
-async function copyMobile() {
-  try {
-    await writeClipboard(detail.value!.mobile)
-    ElMessage.success(`已复制手机号 ${detail.value!.mobile}`)
-  } catch {
-    ElMessage.warning('复制失败，请手动选中复制')
-  }
-}
-
-/** 管理端可能用 http 内网地址访问，那里没有 navigator.clipboard，退回 execCommand */
-async function writeClipboard(text: string) {
-  if (navigator.clipboard && window.isSecureContext) {
-    try {
-      await navigator.clipboard.writeText(text)
-      return
-    } catch {
-      // 浏览器没给剪贴板权限：退回 execCommand
-    }
-  }
-  const textarea = document.createElement('textarea')
-  textarea.value = text
-  textarea.style.position = 'fixed'
-  textarea.style.opacity = '0'
-  document.body.appendChild(textarea)
-  textarea.select()
-  const ok = document.execCommand('copy')
-  document.body.removeChild(textarea)
-  if (!ok) {
-    throw new Error('copy failed')
-  }
-}
-
 /** 异常的行整行标红底 */
 function rowClass({ row }: { row: Order }): string {
   return row.abnormal ? 'abnormal-row' : ''
@@ -595,28 +487,17 @@ function rowClass({ row }: { row: Order }): string {
 // ---- 手动补单（异常、超时订单）----
 const resupplyVisible = ref(false)
 const resupplyOptions = ref<ResupplyOption[]>([])
-const resupplyForm = ref<{ supplier_product_id: number | undefined; remark: string }>({ supplier_product_id: undefined, remark: '' })
-
 async function openResupply() {
   resupplyOptions.value = await orderApi.resupplyOptions(detail.value!.id)
   if (resupplyOptions.value.length === 0) {
     ElMessage.warning('这笔订单现在没有能走的供应商商品（可能都下架、停用或在维护）')
     return
   }
-  // 默认选还没试过的第一个，都试过就选第一个
-  const first = resupplyOptions.value.find((o) => !o.tried) ?? resupplyOptions.value[0]
-  resupplyForm.value = { supplier_product_id: first.supplier_product_id, remark: '' }
   resupplyVisible.value = true
 }
 
-async function resupply() {
-  const { supplier_product_id: spId, remark } = resupplyForm.value
-  if (!spId || !remark.trim()) {
-    ElMessage.warning('请选择供应商商品并填写备注')
-    return
-  }
-  resupplyVisible.value = false
-  await act(() => orderApi.resupply(detail.value!.id, spId, remark.trim()), '已补单，正在提交给供应商，稍后点「刷新」看结果')
+async function resupply(supplierProductId: number, remark: string) {
+  await act(() => orderApi.resupply(detail.value!.id, supplierProductId, remark), '已补单，正在提交给供应商，稍后点「刷新」看结果')
 }
 
 // ---- 等待处理订单重新提交（单笔从详情进，批量从列表勾选进）：先选供应商、再选运营商、再选商品，提交前二次确认差额 ----
@@ -624,17 +505,6 @@ const resubmitVisible = ref(false)
 const resubmitOrders = ref<Order[]>([])
 const resubmitFromDetail = ref(false)
 const resubmitSuppliers = ref<ResubmitSupplier[]>([])
-const resubmitForm = ref<{ supplier_id: number | undefined; operator: string; supplier_product_id: number | undefined; remark: string }>({
-  supplier_id: undefined,
-  operator: '',
-  supplier_product_id: undefined,
-  remark: '',
-})
-
-/** 金额字符串按分算，避免浮点误差 */
-const cents = (v: string | number) => Math.round(Number(v) * 100)
-const yuan = (c: number) => (c / 100).toFixed(2)
-
 async function openResubmit(orders: Order[], fromDetail: boolean) {
   if (orders.some((o) => o.status !== 'held')) {
     ElMessage.warning('只能重新提交等待处理的订单，请只勾选等待处理订单')
@@ -650,121 +520,20 @@ async function openResubmit(orders: Order[], fromDetail: boolean) {
     ElMessage.warning('现在没有启用中的供应商商品')
     return
   }
-  const operators = [...new Set(orders.map((o) => o.operator))]
   resubmitOrders.value = orders
   resubmitFromDetail.value = fromDetail
-  resubmitForm.value = { supplier_id: undefined, operator: operators.length === 1 ? operators[0] : '', supplier_product_id: undefined, remark: '' }
   resubmitVisible.value = true
 }
 
-const resubmitSupplier = computed(() => resubmitSuppliers.value.find((s) => s.supplier_id === resubmitForm.value.supplier_id))
-
-/** 选中供应商的商品支持的运营商 */
-const resubmitOperators = computed(() => {
-  const codes = new Set(resubmitSupplier.value?.products.flatMap((p) => p.operators) ?? [])
-  return Object.keys(operatorLabels).filter((code) => codes.has(code as OperatorCode))
-})
-
-/** 选中供应商、运营商下的商品，和订单同面值的排在前面 */
-const resubmitProducts = computed(() => {
-  const face = resubmitOrders.value[0]?.face_value
-  return (resubmitSupplier.value?.products ?? [])
-    .filter((p) => p.operators.includes(resubmitForm.value.operator as OperatorCode))
-    .slice()
-    .sort((a, b) => Number(b.face_value === face) - Number(a.face_value === face))
-})
-
-const resubmitProduct = computed(() => resubmitProducts.value.find((p) => p.supplier_product_id === resubmitForm.value.supplier_product_id))
-
-watch(
-  () => resubmitForm.value.supplier_id,
-  (supplierId) => {
-    // 打开弹窗时整个表单重置，supplier_id 变回空：保留默认的运营商（订单的运营商）
-    if (supplierId === undefined) {
-      return
-    }
-    // 换了供应商：优先选订单号码的运营商（批量时都一样才有），这家没有就保留当前的，再不行只有一个就选上
-    const available = resubmitOperators.value
-    const own = [...new Set(resubmitOrders.value.map((o) => o.operator as string))]
-    if (own.length === 1 && available.includes(own[0])) {
-      resubmitForm.value.operator = own[0]
-    } else if (!available.includes(resubmitForm.value.operator)) {
-      resubmitForm.value.operator = available.length === 1 ? available[0] : ''
-    }
-    resubmitForm.value.supplier_product_id = undefined
-  },
-)
-watch(
-  () => resubmitForm.value.operator,
-  () => {
-    resubmitForm.value.supplier_product_id = undefined
-  },
-)
-
-/** 选好商品后的金额对比和要提醒的差异 */
-const resubmitCheck = computed(() => {
-  const product = resubmitProduct.value
-  const orders = resubmitOrders.value
-  if (!product || orders.length === 0) {
-    return null
-  }
-  const sale = orders.reduce((sum, o) => sum + cents(o.sale_price), 0)
-  const cost = cents(product.cost_price) * orders.length
-  const diff = sale - cost
-  const warnings: string[] = []
-  const face = orders[0].face_value
-  if (product.face_value !== face) {
-    warnings.push(`商品面值 ${product.face_value} 元和订单面值 ${face} 元不一致，可能充错金额`)
-  }
-  if (diff < 0) {
-    warnings.push(`成本高于扣款，${orders.length > 1 ? '合计' : ''}亏损 ${yuan(-diff)} 元`)
-  }
-  const unsupported = orders.filter((o) => !product.operators.includes(o.operator)).length
-  if (unsupported) {
-    warnings.push(`${unsupported} 笔订单的号码运营商这个商品不支持，会提交不了`)
-  }
-  // 单笔：和上次提交的成本比
-  const lastCost = resubmitFromDetail.value ? detail.value?.attempts.at(-1)?.cost_price : undefined
-  if (lastCost !== undefined && cents(lastCost) !== cents(product.cost_price)) {
-    const change = cents(product.cost_price) - cents(lastCost)
-    warnings.push(`成本比上次提交（${lastCost} 元）${change > 0 ? '高' : '低'} ${yuan(Math.abs(change))} 元`)
-  }
-  return { sale: yuan(sale), cost: yuan(cost), diff: yuan(diff), loss: diff < 0, warnings }
-})
-
-async function submitResubmit() {
-  const { supplier_product_id: spId, remark } = resubmitForm.value
-  const product = resubmitProduct.value
-  const check = resubmitCheck.value
-  if (!spId || !product || !check) {
-    ElMessage.warning('请选择供应商、运营商和商品')
-    return
-  }
-  const count = resubmitOrders.value.length
-  const lines = [
-    `${count > 1 ? `${count} 笔订单都` : '这笔订单'}会提交给：${resubmitSupplier.value!.supplier_name} · ${product.name}（面值 ${product.face_value} 元）`,
-    `扣款${count > 1 ? '合计' : ''} ${check.sale} 元，成本${count > 1 ? '合计' : ''} ${check.cost} 元，差额 ${check.diff} 元`,
-    ...check.warnings.map((w) => `⚠ ${w}`),
-    '同一笔订单、不重复扣款，再失败会继续等待处理。确定提交吗？',
-  ]
-  try {
-    await ElMessageBox.confirm(lines.join('\n'), '确认重新提交', {
-      type: check.warnings.length ? 'warning' : 'info',
-      confirmButtonText: '确定提交',
-      customStyle: { whiteSpace: 'pre-line' },
-    })
-  } catch {
-    return
-  }
-  resubmitVisible.value = false
+async function submitResubmit(supplierProductId: number, remark: string) {
   if (resubmitFromDetail.value) {
-    await act(() => orderApi.resupply(detail.value!.id, spId, remark.trim()), '已重新提交，正在提交给供应商，稍后点「刷新」看结果')
+    await act(() => orderApi.resupply(detail.value!.id, supplierProductId, remark), '已重新提交，正在提交给供应商，稍后点「刷新」看结果')
     return
   }
   acting.value = true
   let outcome
   try {
-    outcome = await orderApi.batchResupply(resubmitOrders.value.map((o) => o.id), spId, remark.trim())
+    outcome = await orderApi.batchResupply(resubmitOrders.value.map((o) => o.id), supplierProductId, remark)
     await reload()
   } finally {
     acting.value = false
@@ -1037,460 +806,39 @@ onMounted(async () => {
     />
   </el-card>
 
-  <el-drawer v-model="detailVisible" title="订单详情" size="min(1200px, 96vw)">
-    <div v-loading="detailLoading || acting">
-      <template v-if="detail">
-        <div class="actions">
-          <el-button @click="refreshDetail">刷新</el-button>
-          <el-button v-if="canManage && detail.attempts.length" @click="query">向供应商查单</el-button>
-          <el-button v-if="canManage && (detail.status === 'abnormal' || detail.status === 'timeout')" type="success" @click="confirmSuccess">置为成功</el-button>
-          <el-button v-if="canManage && ['abnormal', 'timeout', 'held'].includes(detail.status)" type="danger" @click="confirmFailed">置为失败并退款</el-button>
-          <el-button v-if="canReverse && detail.status === 'success'" type="danger" plain @click="reverse">冲正</el-button>
-          <el-button
-            v-if="canManage && ['pending', 'processing', 'timeout', 'held'].includes(detail.status) && detail.cancel_status !== 'cancelling'"
-            type="warning"
-            plain
-            @click="cancelOrder"
-          >撤单</el-button>
-          <el-button v-if="canManage && (detail.status === 'abnormal' || detail.status === 'timeout')" type="primary" plain @click="openResupply">手动补单</el-button>
-          <el-button v-if="canManage && detail.status === 'held'" type="primary" @click="openResubmit([detail], true)">重新提交</el-button>
-          <el-button v-if="canManage" type="primary" plain @click="openNotify([detail], true)">手动回调</el-button>
-          <router-link v-if="canViewAfterSales && detail.status === 'success'" :to="{ path: '/after-sale/list', query: { keyword: detail.order_no } }" class="after-sale-link">
-            <el-button>售后单</el-button>
-          </router-link>
-        </div>
-
-        <el-alert v-for="w in detail.warnings" :key="w" type="error" :closable="false" show-icon :title="w" class="warning" />
-
-        <el-descriptions :column="3" border size="small">
-          <el-descriptions-item label="平台订单号">{{ detail.order_no }}</el-descriptions-item>
-          <el-descriptions-item label="商户订单号">{{ detail.merchant_order_no }}</el-descriptions-item>
-          <el-descriptions-item label="状态">
-            <StatusTag :map="orderStatusLabels" :value="detail.status" />
-            <el-tag v-if="detail.abnormal && detail.status !== 'abnormal'" type="danger" effect="dark" size="small" class="manual-tag">异常</el-tag>
-            <el-tag v-if="detail.manual_only" type="danger" size="small" class="manual-tag">人工处理单</el-tag>
-            <StatusTag v-if="detail.cancel_status" :map="cancelStatusLabels" :value="detail.cancel_status" class="manual-tag" />
-            <div v-if="detail.abnormal_reason" class="muted">{{ detail.abnormal_reason }}</div>
-          </el-descriptions-item>
-          <el-descriptions-item label="商户">{{ detail.merchant_name }}</el-descriptions-item>
-          <el-descriptions-item label="来源">
-            <StatusTag :map="orderSourceLabels" :value="detail.source" />
-            <el-button v-if="detail.batch_no" link type="primary" class="batch-no" @click="filterBatch(detail.batch_no)">{{ detail.batch_no }}</el-button>
-          </el-descriptions-item>
-          <el-descriptions-item label="商品">{{ detail.product_name }}（{{ detail.product_code }}）</el-descriptions-item>
-          <el-descriptions-item label="号码">
-            {{ detail.mobile }}
-            <el-button link type="primary" :icon="DocumentCopy" class="copy-mobile" @click="copyMobile">复制</el-button>
-            {{ labelOf(operatorLabels, detail.operator) }} {{ detail.province }} {{ detail.city ?? '' }}
-          </el-descriptions-item>
-          <el-descriptions-item label="面值">{{ detail.face_value }} 元</el-descriptions-item>
-          <el-descriptions-item label="扣款">
-            {{ detail.sale_price }} 元
-            <span v-if="Number(detail.after_sale_refund) > 0" class="muted">（售后已退 {{ detail.after_sale_refund }}）</span>
-          </el-descriptions-item>
-          <el-descriptions-item label="成本 / 利润">
-            {{ detail.cost_price ?? '-' }} /
-            <span :class="detail.profit && detail.profit.startsWith('-') ? 'loss' : 'gain'">{{ detail.profit ?? '-' }}</span>
-          </el-descriptions-item>
-          <el-descriptions-item label="下单时间">{{ detail.created_at }}</el-descriptions-item>
-          <el-descriptions-item label="完成时间">{{ detail.finished_at ?? '-' }}</el-descriptions-item>
-          <el-descriptions-item label="耗时">{{ formatDuration(detail.duration) }}</el-descriptions-item>
-          <el-descriptions-item label="通知">
-            <StatusTag :map="notifyStatusLabels" :value="detail.notify_status" />
-            <span v-if="detail.manual_notified_at" class="muted">（{{ detail.manual_notified_at }} 手动回调）</span>
-          </el-descriptions-item>
-          <el-descriptions-item v-if="detail.fail_reason" label="失败原因" :span="3">{{ detail.fail_reason }}</el-descriptions-item>
-        </el-descriptions>
-
-        <h4>供应商提交</h4>
-        <el-table :data="detail.attempts" border size="small" empty-text="还没有提交给供应商">
-          <el-table-column type="expand">
-            <template #default="{ row }">
-              <div class="raw">
-                <div><b>请求：</b>{{ row.request ?? '-' }}</div>
-                <div><b>响应：</b>{{ row.response ?? '-' }}</div>
-                <div>
-                  <b>最后查单：</b>{{ row.last_queried_at ?? '-' }}
-                  <template v-if="row.query_status">
-                    <el-tag
-                      v-if="httpCallLabel(row.query_http_status)"
-                      :type="httpCallLabel(row.query_http_status)!.type"
-                      size="small"
-                      class="manual-tag"
-                    >{{ httpCallLabel(row.query_http_status)!.label }}</el-tag>
-                    <StatusTag :map="attemptStatusLabels" :value="row.query_status" class="manual-tag" />
-                    {{ row.query_message ?? '' }}
-                  </template>
-                </div>
-                <div v-if="row.last_queried_at"><b>查单请求：</b>{{ row.query_request ?? '-' }}</div>
-                <div v-if="row.last_queried_at"><b>查单响应：</b>{{ row.query_response ?? '-' }}</div>
-              </div>
-            </template>
-          </el-table-column>
-          <el-table-column label="供应商 / 商品" min-width="160">
-            <template #default="{ row }">{{ row.supplier_name }} · {{ row.supplier_product_name }}</template>
-          </el-table-column>
-          <el-table-column prop="cost_price" label="成本" width="80" align="right" />
-          <el-table-column label="状态" width="90">
-            <template #default="{ row }"><StatusTag :map="attemptStatusLabels" :value="row.status" /></template>
-          </el-table-column>
-          <el-table-column label="说明" min-width="160">
-            <template #default="{ row }">{{ row.message ?? '-' }}</template>
-          </el-table-column>
-          <el-table-column prop="submitted_at" label="提交时间" width="160" />
-          <el-table-column label="供应商耗时" width="100" align="right">
-            <template #default="{ row }">{{ formatDuration(row.duration) }}</template>
-          </el-table-column>
-          <el-table-column prop="attempt_no" label="提交单号" width="200" />
-        </el-table>
-
-        <template v-if="detail.cancels.length">
-          <h4>撤单记录</h4>
-          <el-table :data="detail.cancels" border size="small">
-            <el-table-column type="expand">
-              <template #default="{ row }">
-                <div class="raw">
-                  <div><b>请求：</b>{{ row.request ?? '-' }}</div>
-                  <div><b>响应：</b>{{ row.response ?? '-' }}</div>
-                </div>
-              </template>
-            </el-table-column>
-            <el-table-column prop="created_at" label="时间" width="160" />
-            <el-table-column label="来源" width="100">
-              <template #default="{ row }"><StatusTag :map="cancelSourceLabels" :value="row.source" /></template>
-            </el-table-column>
-            <el-table-column label="结果" width="150">
-              <template #default="{ row }"><StatusTag :map="cancelRecordStatusLabels" :value="row.status" /></template>
-            </el-table-column>
-            <el-table-column label="说明" min-width="200">
-              <template #default="{ row }">{{ row.message ?? '-' }}</template>
-            </el-table-column>
-            <el-table-column label="原因" min-width="120">
-              <template #default="{ row }">{{ row.reason ?? '-' }}</template>
-            </el-table-column>
-            <el-table-column label="提交单号" width="200">
-              <template #default="{ row }">{{ row.attempt_no ?? '-' }}</template>
-            </el-table-column>
-          </el-table>
-        </template>
-
-        <h4>资金变动</h4>
-        <el-table :data="detail.balance_logs" border size="small">
-          <el-table-column label="类型" width="120">
-            <template #default="{ row }">{{ labelOf(balanceTypeLabels, row.type) }}</template>
-          </el-table-column>
-          <el-table-column prop="amount" label="金额" width="120" align="right" />
-          <el-table-column prop="balance_after" label="变动后余额" width="120" align="right" />
-          <el-table-column prop="created_at" label="时间" />
-        </el-table>
-
-        <h4>通知商户</h4>
-        <el-table :data="detail.notify_logs" border size="small" empty-text="还没有通知">
-          <el-table-column prop="attempt_no" label="第几次" width="70" align="center" />
-          <el-table-column prop="created_at" label="时间" width="160" />
-          <el-table-column label="结果" width="80">
-            <template #default="{ row }">
-              <el-tag :type="row.success ? 'success' : 'danger'" size="small">{{ row.success ? '送达' : '失败' }}</el-tag>
-            </template>
-          </el-table-column>
-          <el-table-column label="HTTP" width="70">
-            <template #default="{ row }">{{ row.http_status ?? '-' }}</template>
-          </el-table-column>
-          <el-table-column label="商户响应" min-width="200">
-            <template #default="{ row }">{{ row.response ?? '-' }}</template>
-          </el-table-column>
-        </el-table>
-      </template>
-    </div>
-  </el-drawer>
-
-  <el-dialog v-model="queryResultVisible" title="查单结果" width="980px">
-    <template v-if="queryResult">
-      <div class="query-result-head">
-        <span class="muted">订单 {{ queryResult.orderNo }}</span>
-        <span>
-          订单状态：<StatusTag :map="orderStatusLabels" :value="queryResult.statusBefore" />
-          <template v-if="queryResult.statusAfter !== queryResult.statusBefore">
-            → <StatusTag :map="orderStatusLabels" :value="queryResult.statusAfter" />
-          </template>
-          <span v-else class="muted">（没变）</span>
-        </span>
-      </div>
-      <el-alert
-        v-if="queryResult.next"
-        :title="queryResult.next"
-        :type="queryNextType(queryResult.statusAfter)"
-        :closable="false"
-        show-icon
-        class="query-result-next"
-      />
-      <el-table :data="queryResult.rows" border size="small" row-key="attempt_no" default-expand-all>
-        <el-table-column type="expand" width="36">
-          <template #default="{ row }">
-            <div class="query-payloads">
-              <div class="query-payload">
-                <div class="query-payload-title">查单请求</div>
-                <pre>{{ prettyPayload(row.request) }}</pre>
-              </div>
-              <div class="query-payload">
-                <div class="query-payload-title">上游返回</div>
-                <pre>{{ prettyPayload(row.response) }}</pre>
-              </div>
-            </div>
-          </template>
-        </el-table-column>
-        <el-table-column label="供应商" min-width="100">
-          <template #default="{ row }">{{ row.supplier_name ?? '-' }}</template>
-        </el-table-column>
-        <el-table-column prop="attempt_no" label="提交单号" width="195" />
-        <el-table-column label="接口" width="155">
-          <template #default="{ row }">
-            <el-tag v-if="row.call" :type="row.call.type" size="small" disable-transitions>{{ row.call.label }}</el-tag>
-            <span v-else class="muted">-</span>
-          </template>
-        </el-table-column>
-        <el-table-column label="上游结果" width="140">
-          <template #default="{ row }">
-            <el-tag :type="row.outcome.type" size="small" disable-transitions>{{ row.outcome.label }}</el-tag>
-          </template>
-        </el-table-column>
-        <el-table-column label="说明" min-width="165">
-          <template #default="{ row }">
-            <span v-if="row.message" class="query-result-message">{{ row.message }}</span>
-            <span v-else class="muted">-</span>
-          </template>
-        </el-table-column>
-        <el-table-column label="处理" width="115">
-          <template #default="{ row }">
-            <span v-if="row.applied">已按结果处理</span>
-            <span v-else class="muted">已有结果，只记录</span>
-          </template>
-        </el-table-column>
-      </el-table>
-      <p class="muted query-result-tip">每行下面是这次查单的请求和上游返回，点左边的箭头可以收起；之后也可以在详情的「供应商提交」里点开查看。</p>
-    </template>
-    <template #footer>
-      <el-button type="primary" @click="queryResultVisible = false">知道了</el-button>
-    </template>
-  </el-dialog>
-
-  <el-dialog v-model="batchQueryVisible" title="批量查单结果" width="960px">
-    <template v-if="batchQueryResult">
-      <p class="batch-query-summary">
-        共 {{ batchQueryResult.total }} 笔，查了 {{ batchQueryResult.queried }} 笔，其中 {{ batchQueryResult.changed }} 笔状态有变化
-        <span v-if="batchQueryResult.total > batchQueryResult.queried">，{{ batchQueryResult.total - batchQueryResult.queried }} 笔没查</span>
-      </p>
-      <el-table :data="batchQueryResult.items" border size="small" max-height="520">
-        <el-table-column label="平台订单号" width="190">
-          <template #default="{ row }">{{ row.order_no ?? `#${row.id}` }}</template>
-        </el-table-column>
-        <el-table-column prop="mobile" label="手机号" width="115" />
-        <el-table-column label="订单状态" width="190">
-          <template #default="{ row }">
-            <template v-if="row.status_before">
-              <StatusTag :map="orderStatusLabels" :value="row.status_before" />
-              <template v-if="row.status_after && row.status_after !== row.status_before">
-                → <StatusTag :map="orderStatusLabels" :value="row.status_after" />
-              </template>
-            </template>
-            <span v-else class="muted">-</span>
-          </template>
-        </el-table-column>
-        <el-table-column label="供应商查单结果" min-width="380">
-          <template #default="{ row }">
-            <span v-if="row.error" :class="row.skipped ? 'muted' : 'loss'">{{ row.error }}</span>
-            <div v-for="r in row.results" :key="r.attempt_no">
-              {{ r.supplier_name ?? '-' }}：
-              <el-tag :type="queryOutcomeLabel(r).type" size="small" disable-transitions>{{ queryOutcomeLabel(r).label }}</el-tag>
-              <span v-if="r.message" class="muted"> {{ r.message }}</span>
-              <span v-if="httpLabel(r.http_status)" class="loss"> {{ httpLabel(r.http_status) }}</span>
-              <span v-if="!r.applied" class="muted">（已有结果，只记录）</span>
-            </div>
-          </template>
-        </el-table-column>
-      </el-table>
-    </template>
-    <template #footer>
-      <el-button type="primary" @click="batchQueryVisible = false">知道了</el-button>
-    </template>
-  </el-dialog>
-
-  <el-dialog v-model="notifyVisible" :title="notifyFromDetail ? '手动回调' : `批量手动回调（${notifyOrders.length} 笔）`" width="620px">
-    <el-alert type="warning" :closable="false" show-icon class="warning">
-      订单会按你选的结果改，再推送给商户。<b>请先到上游核实充值结果</b>，选错会造成资损。
-    </el-alert>
-    <el-form label-width="96px">
-      <el-form-item label="回调结果" required>
-        <el-radio-group v-model="notifyForm.result">
-          <el-radio-button value="success">成功</el-radio-button>
-          <el-radio-button value="failed">失败（退款）</el-radio-button>
-        </el-radio-group>
-      </el-form-item>
-      <el-form-item v-if="notifyEffects.length" label="会发生什么">
-        <ul class="effects">
-          <li v-for="line in notifyEffects" :key="line">{{ line }}</li>
-        </ul>
-      </el-form-item>
-      <el-form-item label="备注" required>
-        <el-input v-model="notifyForm.remark" type="textarea" :rows="2" maxlength="200" placeholder="必填，如：上游后台确认已到账" />
-      </el-form-item>
-    </el-form>
-    <template #footer>
-      <el-button @click="notifyVisible = false">取消</el-button>
-      <el-button type="primary" @click="submitNotify">确认回调</el-button>
-    </template>
-  </el-dialog>
-
-  <el-dialog v-model="resupplyVisible" title="手动补单" width="620px">
-    <el-alert type="warning" :closable="false" show-icon class="warning">
-      补单会把这笔订单（同一个订单号、不重复扣款）重新提交给下面选的供应商商品。
-      <b>请先到上游后台确认原来的提交确实没有充上</b>，否则会重复充值。原来还在处理中的提交会记为「人工确认上游未成功」。
-    </el-alert>
-    <el-form label-width="96px">
-      <el-form-item label="供应商商品">
-        <el-select v-model="resupplyForm.supplier_product_id" style="width: 100%">
-          <el-option
-            v-for="o in resupplyOptions"
-            :key="o.supplier_product_id"
-            :value="o.supplier_product_id"
-            :label="`${o.supplier_name} · ${o.supplier_product_name} · 成本 ${o.cost_price}${o.tried ? '（这笔订单提交过）' : ''}`"
-          />
-        </el-select>
-      </el-form-item>
-      <el-form-item label="备注" required>
-        <el-input v-model="resupplyForm.remark" type="textarea" :rows="2" maxlength="200" placeholder="必填，如：已在上游后台确认没有这笔单" />
-      </el-form-item>
-    </el-form>
-    <template #footer>
-      <el-button @click="resupplyVisible = false">取消</el-button>
-      <el-button type="primary" @click="resupply">确认补单</el-button>
-    </template>
-  </el-dialog>
-
-  <el-dialog v-model="resubmitVisible" :title="resubmitFromDetail ? '重新提交' : `批量重新提交（${resubmitOrders.length} 笔）`" width="660px">
-    <el-alert type="info" :closable="false" show-icon class="warning">
-      之前的提交都是供应商明确失败。可以选任意启用中的供应商商品（不限这个商品绑定的），同一笔订单、不重复扣款，再失败会继续等待处理。
-    </el-alert>
-    <el-form label-width="96px">
-      <el-form-item label="订单">
-        <span v-if="resubmitOrders.length === 1">
-          {{ resubmitOrders[0].order_no }} · {{ labelOf(operatorLabels, resubmitOrders[0].operator) }} · 面值 {{ resubmitOrders[0].face_value }} 元 · 扣款 {{ resubmitOrders[0].sale_price }} 元
-        </span>
-        <span v-else>{{ resubmitOrders.length }} 笔，面值都是 {{ resubmitOrders[0]?.face_value }} 元</span>
-      </el-form-item>
-      <el-form-item label="供应商" required>
-        <el-select v-model="resubmitForm.supplier_id" filterable placeholder="先选供应商" style="width: 100%">
-          <el-option v-for="s in resubmitSuppliers" :key="s.supplier_id" :label="s.supplier_name" :value="s.supplier_id" />
-        </el-select>
-      </el-form-item>
-      <el-form-item label="运营商" required>
-        <el-radio-group v-model="resubmitForm.operator" :disabled="!resubmitSupplier">
-          <el-radio-button v-for="code in resubmitOperators" :key="code" :value="code">{{ labelOf(operatorLabels, code) }}</el-radio-button>
-        </el-radio-group>
-        <span v-if="resubmitSupplier && resubmitOperators.length === 0" class="muted">这个供应商没有可用的商品</span>
-      </el-form-item>
-      <el-form-item label="商品" required>
-        <el-select
-          v-model="resubmitForm.supplier_product_id"
-          filterable
-          :disabled="!resubmitSupplier || !resubmitForm.operator"
-          :placeholder="!resubmitSupplier ? '先选供应商' : resubmitForm.operator ? '选择供应商商品' : '先选运营商'"
-          style="width: 100%"
-        >
-          <el-option
-            v-for="p in resubmitProducts"
-            :key="p.supplier_product_id"
-            :value="p.supplier_product_id"
-            :label="`${p.name} · 面值 ${p.face_value} 元 · 成本 ${p.cost_price} 元`"
-          >
-            <span>{{ p.name }}</span>
-            <span class="option-meta" :class="{ loss: p.face_value !== resubmitOrders[0]?.face_value }">面值 {{ p.face_value }} 元 · 成本 {{ p.cost_price }} 元</span>
-          </el-option>
-        </el-select>
-      </el-form-item>
-      <el-form-item v-if="resubmitCheck" label="金额">
-        <div>
-          扣款{{ resubmitOrders.length > 1 ? '合计' : '' }} {{ resubmitCheck.sale }} 元 − 成本{{ resubmitOrders.length > 1 ? '合计' : '' }} {{ resubmitCheck.cost }} 元 =
-          差额 <b :class="resubmitCheck.loss ? 'loss' : 'gain'">{{ resubmitCheck.diff }}</b> 元
-        </div>
-      </el-form-item>
-      <el-form-item v-if="resubmitCheck?.warnings.length" label="注意">
-        <ul class="effects loss">
-          <li v-for="w in resubmitCheck.warnings" :key="w">{{ w }}</li>
-        </ul>
-      </el-form-item>
-      <el-form-item label="备注">
-        <el-input v-model="resubmitForm.remark" type="textarea" :rows="2" maxlength="200" placeholder="选填，如：上游补货了，换一家提交" />
-      </el-form-item>
-    </el-form>
-    <template #footer>
-      <el-button @click="resubmitVisible = false">取消</el-button>
-      <el-button type="primary" @click="submitResubmit">提交</el-button>
-    </template>
-  </el-dialog>
+  <OrderDetailDrawer
+    v-model="detailVisible"
+    :detail="detail"
+    :loading="detailLoading || acting"
+    :can-manage="canManage"
+    :can-reverse="canReverse"
+    :can-view-after-sales="canViewAfterSales"
+    @refresh="refreshDetail"
+    @query="query"
+    @confirm-success="confirmSuccess"
+    @confirm-failed="confirmFailed"
+    @reverse="reverse"
+    @cancel="cancelOrder"
+    @resupply="openResupply"
+    @resubmit="openResubmit([detail!], true)"
+    @notify="openNotify([detail!], true)"
+    @filter-batch="filterBatch"
+  />
+  <QueryResultDialog v-model="queryResultVisible" :result="queryResult" />
+  <BatchQueryResultDialog v-model="batchQueryVisible" :result="batchQueryResult" />
+  <ManualNotifyDialog v-model="notifyVisible" :orders="notifyOrders" :from-detail="notifyFromDetail" @confirm="submitNotify" />
+  <ResupplyDialog v-model="resupplyVisible" :options="resupplyOptions" @confirm="resupply" />
+  <ResubmitDialog
+    v-model="resubmitVisible"
+    :orders="resubmitOrders"
+    :from-detail="resubmitFromDetail"
+    :suppliers="resubmitSuppliers"
+    :last-cost="resubmitFromDetail ? detail?.attempts.at(-1)?.cost_price : undefined"
+    @confirm="submitResubmit"
+  />
 </template>
 
 <style scoped>
-.query-result-head {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin-bottom: 12px;
-}
-
-.query-result-next {
-  margin-bottom: 12px;
-}
-
-.query-result-message {
-  word-break: break-all;
-}
-
-.query-payloads {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 12px;
-  padding: 4px 12px;
-}
-
-.query-payload {
-  min-width: 0;
-}
-
-.query-payload-title {
-  margin-bottom: 4px;
-  font-size: 12px;
-  font-weight: 600;
-}
-
-.query-payload pre {
-  margin: 0;
-  max-height: 220px;
-  overflow: auto;
-  padding: 8px 10px;
-  border-radius: 4px;
-  background: var(--el-fill-color-light);
-  font-size: 12px;
-  line-height: 18px;
-  white-space: pre-wrap;
-  word-break: break-all;
-}
-
-.query-result-tip {
-  margin: 10px 0 0;
-  font-size: 12px;
-}
-
-.batch-query-summary {
-  margin: 0 0 8px;
-}
-
-.after-sale-link {
-  margin-left: 12px;
-}
-
 /* 号码列：号码后面的运营商、省、市不换行（市名长的地区以前会折成两行） */
 :deep(.nowrap-cell .cell) {
   white-space: nowrap;
@@ -1510,24 +858,8 @@ onMounted(async () => {
   margin-bottom: 16px;
 }
 
-.actions {
-  display: flex;
-  gap: 8px;
-  margin-bottom: 16px;
-}
-
-.warning {
-  margin-bottom: 12px;
-}
-
 .manual-tag {
   margin-left: 4px;
-}
-
-.effects {
-  margin: 0;
-  padding-left: 18px;
-  line-height: 1.8;
 }
 
 :deep(.abnormal-row) {
@@ -1564,28 +896,12 @@ onMounted(async () => {
   font-variant-numeric: tabular-nums;
 }
 
-.option-meta {
-  float: right;
-  margin-left: 16px;
-  color: #909399;
-  font-size: 12px;
-}
-
-.option-meta.loss {
-  color: var(--el-color-danger);
-}
-
 .loss {
   color: #f56c6c;
 }
 
 .warn {
   color: #e6a23c;
-}
-
-.copy-mobile {
-  margin: 0 6px 0 2px;
-  vertical-align: baseline;
 }
 
 .copy-dropdown {
@@ -1597,18 +913,4 @@ onMounted(async () => {
   font-size: 12px;
 }
 
-.actions .el-button + .el-button {
-  margin-left: 0;
-}
-
-h4 {
-  margin: 20px 0 8px;
-}
-
-.raw {
-  padding: 0 16px;
-  font-size: 12px;
-  word-break: break-all;
-  line-height: 20px;
-}
 </style>
