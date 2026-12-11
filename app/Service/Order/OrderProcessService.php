@@ -706,7 +706,7 @@ class OrderProcessService extends AbstractService
 
     /**
      * 压单：订单的商品分类开了压单（现查，改了开关立即生效），供应商明确失败后订单从 $from 转为压单，
-     * 不换下一家、不退款、不通知商户，等人工重新提交（OrderAdminService::resupply()）或置失败。人工处理单标记一并取消。
+     * 不换下一家、不退款、不通知商户，等人工重新提交（OrderHandlingAdminService::resupply()）或置失败。人工处理单标记一并取消。
      * 还有别的提交在处理中时不押，等它的结果（也不换下一家）。
      *
      * @return bool true = 压单分类，已压单或在等别的提交（调用方不要再换供应商 / 退款）；false = 不压单，按正常规则处理

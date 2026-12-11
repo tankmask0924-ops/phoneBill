@@ -19,6 +19,7 @@ use App\Middleware\AdminPermissionMiddleware;
 use App\Model\AdminUser;
 use App\Network\ClientIpResolver;
 use App\Service\Admin\OrderAdminService;
+use App\Service\Admin\OrderHandlingAdminService;
 use Hyperf\Di\Annotation\Inject;
 use Hyperf\HttpServer\Annotation\Controller;
 use Hyperf\HttpServer\Annotation\GetMapping;
@@ -27,13 +28,16 @@ use Hyperf\HttpServer\Annotation\PostMapping;
 use Psr\Http\Message\ResponseInterface;
 
 /**
- * 订单中心，规则见 OrderAdminService。
+ * 订单中心，规则见 OrderAdminService（列表、详情、导出）和 OrderHandlingAdminService（人工处理）。
  */
 #[Controller(prefix: '/admin/orders')]
 class OrderController extends AbstractController
 {
     #[Inject]
     protected OrderAdminService $orderAdminService;
+
+    #[Inject]
+    protected OrderHandlingAdminService $handlingService;
 
     #[Inject]
     protected ClientIpResolver $clientIpResolver;
@@ -93,7 +97,7 @@ class OrderController extends AbstractController
     #[PostMapping(path: '{id:\d+}/query')]
     public function query(int $id): array
     {
-        return $this->orderAdminService->query($this->admin(), $id, $this->clientIp());
+        return $this->handlingService->query($this->admin(), $id, $this->clientIp());
     }
 
     #[Middleware(AdminAuthMiddleware::class)]
@@ -102,7 +106,7 @@ class OrderController extends AbstractController
     #[PostMapping(path: '{id:\d+}/success')]
     public function confirmSuccess(int $id): array
     {
-        return $this->orderAdminService->confirmSuccess($this->admin(), $id, $this->request->input('remark'), $this->clientIp());
+        return $this->handlingService->confirmSuccess($this->admin(), $id, $this->request->input('remark'), $this->clientIp());
     }
 
     #[Middleware(AdminAuthMiddleware::class)]
@@ -111,7 +115,7 @@ class OrderController extends AbstractController
     #[PostMapping(path: '{id:\d+}/fail')]
     public function confirmFailed(int $id): array
     {
-        return $this->orderAdminService->confirmFailed($this->admin(), $id, $this->request->input('remark'), $this->clientIp());
+        return $this->handlingService->confirmFailed($this->admin(), $id, $this->request->input('remark'), $this->clientIp());
     }
 
     #[Middleware(AdminAuthMiddleware::class)]
@@ -120,7 +124,7 @@ class OrderController extends AbstractController
     #[PostMapping(path: '{id:\d+}/reverse')]
     public function reverse(int $id): array
     {
-        return $this->orderAdminService->reverse($this->admin(), $id, $this->request->input('remark'), $this->clientIp());
+        return $this->handlingService->reverse($this->admin(), $id, $this->request->input('remark'), $this->clientIp());
     }
 
     #[Middleware(AdminAuthMiddleware::class)]
@@ -129,7 +133,7 @@ class OrderController extends AbstractController
     #[PostMapping(path: '{id:\d+}/notify')]
     public function manualNotify(int $id): array
     {
-        return $this->orderAdminService->manualNotify($this->admin(), $id, $this->request->input('result'), $this->request->input('remark'), $this->clientIp());
+        return $this->handlingService->manualNotify($this->admin(), $id, $this->request->input('result'), $this->request->input('remark'), $this->clientIp());
     }
 
     #[Middleware(AdminAuthMiddleware::class)]
@@ -138,7 +142,7 @@ class OrderController extends AbstractController
     #[PostMapping(path: 'batch-query')]
     public function batchQuery(): array
     {
-        return $this->orderAdminService->batchQuery($this->admin(), $this->request->input('ids'), $this->clientIp());
+        return $this->handlingService->batchQuery($this->admin(), $this->request->input('ids'), $this->clientIp());
     }
 
     #[Middleware(AdminAuthMiddleware::class)]
@@ -147,7 +151,7 @@ class OrderController extends AbstractController
     #[PostMapping(path: 'batch-notify')]
     public function batchManualNotify(): array
     {
-        return $this->orderAdminService->batchManualNotify($this->admin(), $this->request->input('ids'), $this->request->input('result'), $this->request->input('remark'), $this->clientIp());
+        return $this->handlingService->batchManualNotify($this->admin(), $this->request->input('ids'), $this->request->input('result'), $this->request->input('remark'), $this->clientIp());
     }
 
     /**
@@ -159,7 +163,7 @@ class OrderController extends AbstractController
     #[PostMapping(path: '{id:\d+}/cancel')]
     public function cancel(int $id): array
     {
-        return $this->orderAdminService->cancel($this->admin(), $id, $this->request->input('remark'), $this->clientIp());
+        return $this->handlingService->cancel($this->admin(), $id, $this->request->input('remark'), $this->clientIp());
     }
 
     #[Middleware(AdminAuthMiddleware::class)]
@@ -168,7 +172,7 @@ class OrderController extends AbstractController
     #[GetMapping(path: '{id:\d+}/resupply-options')]
     public function resupplyOptions(int $id): array
     {
-        return $this->orderAdminService->resupplyOptions($id);
+        return $this->handlingService->resupplyOptions($id);
     }
 
     #[Middleware(AdminAuthMiddleware::class)]
@@ -177,7 +181,7 @@ class OrderController extends AbstractController
     #[PostMapping(path: '{id:\d+}/resupply')]
     public function resupply(int $id): array
     {
-        return $this->orderAdminService->resupply($this->admin(), $id, $this->request->input('supplier_product_id'), $this->request->input('remark'), $this->clientIp());
+        return $this->handlingService->resupply($this->admin(), $id, $this->request->input('supplier_product_id'), $this->request->input('remark'), $this->clientIp());
     }
 
     /**
@@ -189,7 +193,7 @@ class OrderController extends AbstractController
     #[GetMapping(path: 'resubmit-options')]
     public function resubmitOptions(): array
     {
-        return $this->orderAdminService->resubmitOptions();
+        return $this->handlingService->resubmitOptions();
     }
 
     /**
@@ -201,7 +205,7 @@ class OrderController extends AbstractController
     #[PostMapping(path: 'batch-resupply')]
     public function batchResupply(): array
     {
-        return $this->orderAdminService->batchResupply($this->admin(), $this->request->input('ids'), $this->request->input('supplier_product_id'), $this->request->input('remark'), $this->clientIp());
+        return $this->handlingService->batchResupply($this->admin(), $this->request->input('ids'), $this->request->input('supplier_product_id'), $this->request->input('remark'), $this->clientIp());
     }
 
     private function admin(): AdminUser
