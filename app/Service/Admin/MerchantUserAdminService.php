@@ -47,7 +47,7 @@ class MerchantUserAdminService extends AbstractService
     {
         $this->merchantAdminService->findOrFail($merchantId);
 
-        return $this->merchantUserDao->newQuery()->where('merchant_id', $merchantId)->orderBy('id')->get()
+        return $this->merchantUserDao->forMerchant($merchantId)
             ->map(fn (MerchantUser $u) => $this->format($u))->values()->all();
     }
 

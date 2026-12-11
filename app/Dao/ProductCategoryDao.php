@@ -110,4 +110,22 @@ class ProductCategoryDao extends AbstractDao
 
         return (bool) $this->newQuery()->where('id', (int) $categoryId)->value('allow_cancel');
     }
+
+    /**
+     * 全部分类，按排序、id。
+     *
+     * @return list<ProductCategory>
+     */
+    public function allSorted(): array
+    {
+        return $this->newQuery()->orderBy('sort')->orderBy('id')->get()->all();
+    }
+
+    /**
+     * 有没有别的分类用了这个名称（$exceptId 是正在改的这个）。
+     */
+    public function nameTaken(string $name, ?int $exceptId = null): bool
+    {
+        return $this->newQuery()->where('name', $name)->when($exceptId !== null, static fn ($q) => $q->where('id', '!=', $exceptId))->exists();
+    }
 }

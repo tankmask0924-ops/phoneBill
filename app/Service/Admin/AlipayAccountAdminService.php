@@ -67,9 +67,9 @@ class AlipayAccountAdminService extends AbstractService
      */
     public function list(): array
     {
-        $accounts = $this->accountDao->newQuery()->orderBy('id')->get();
+        $accounts = $this->accountDao->allById();
         $merchants = [];
-        foreach ($this->merchantDao->newQuery()->whereIn('alipay_account_id', $accounts->pluck('id')->all() ?: [0])->orderBy('id')->get(['id', 'name', 'alipay_account_id']) as $m) {
+        foreach ($this->merchantDao->usingAlipayAccounts($accounts->pluck('id')->all()) as $m) {
             $merchants[$m->alipay_account_id][] = $m->name;
         }
 
@@ -165,7 +165,7 @@ class AlipayAccountAdminService extends AbstractService
 
         return [
             'alipay_account_id' => $this->merchantDao->alipayAccountId($merchantId),
-            'accounts' => $this->accountDao->newQuery()->orderBy('id')->get()
+            'accounts' => $this->accountDao->allById()
                 ->map(static fn (AlipayAccount $a) => ['id' => $a->id, 'name' => $a->name, 'account' => $a->account, 'status' => $a->status])
                 ->values()->all(),
         ];

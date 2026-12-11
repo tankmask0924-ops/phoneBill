@@ -109,4 +109,16 @@ class ProductRouteDao extends AbstractDao
                 's.driver as supplier_driver',
             ]);
     }
+
+    /**
+     * 每个供应商商品绑定了几个平台商品：供应商商品 id => 数量。
+     *
+     * @param list<int> $supplierProductIds
+     * @return array<int, int>
+     */
+    public function boundCounts(array $supplierProductIds): array
+    {
+        return $supplierProductIds === [] ? [] : $this->newQuery()->whereIn('supplier_product_id', $supplierProductIds)->selectRaw('supplier_product_id, count(*) as n')
+            ->groupBy('supplier_product_id')->pluck('n', 'supplier_product_id')->map(static fn ($v) => (int) $v)->all();
+    }
 }

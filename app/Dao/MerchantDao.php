@@ -214,6 +214,28 @@ class MerchantDao extends AbstractDao
         ]) === 1;
     }
 
+    /**
+     * 商户名称：id => 名称。
+     *
+     * @param list<int> $ids
+     * @return array<int, string>
+     */
+    public function namesByIds(array $ids): array
+    {
+        return $ids === [] ? [] : $this->newQuery()->whereIn('id', $ids)->pluck('name', 'id')->all();
+    }
+
+    /**
+     * 指定用这些支付宝收款账户的商户（只取 id、名称、账户 id），按 id 排。
+     *
+     * @param list<int> $accountIds
+     * @return Collection<int, Merchant>
+     */
+    public function usingAlipayAccounts(array $accountIds): Collection
+    {
+        return $accountIds === [] ? new Collection() : $this->newQuery()->whereIn('alipay_account_id', $accountIds)->orderBy('id')->get(['id', 'name', 'alipay_account_id']);
+    }
+
     private function whereAlertQuota(Builder $builder, string $today, int $dailyLimit): Builder
     {
         return $builder->where(static fn ($q) => $q->whereNull('balance_alert_date')

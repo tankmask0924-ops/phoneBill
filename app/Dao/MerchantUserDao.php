@@ -14,6 +14,7 @@ namespace App\Dao;
 
 use App\Dao\Concerns\CountsLoginFailures;
 use App\Model\MerchantUser;
+use Hyperf\Database\Model\Collection;
 
 class MerchantUserDao extends AbstractDao
 {
@@ -90,5 +91,15 @@ class MerchantUserDao extends AbstractDao
         }
 
         return $this->newQuery()->whereIn('merchant_id', $merchantIds)->orderBy('id')->get(['id', 'merchant_id', 'username', 'real_name', 'status'])->all();
+    }
+
+    /**
+     * 商户的后台账号，按 id 排。
+     *
+     * @return Collection<int, MerchantUser>
+     */
+    public function forMerchant(int $merchantId): Collection
+    {
+        return $this->newQuery()->where('merchant_id', $merchantId)->orderBy('id')->get();
     }
 }

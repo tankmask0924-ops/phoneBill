@@ -166,7 +166,7 @@ class AfterSaleAdminService extends AbstractService
         $this->applyDateRange($builder, $query, true, null, 'after_sale_messages.created_at');
         $summary = $this->messageDao->refundSummary($builder);
         $refunds = $this->messageDao->refundsByOrder($builder, $page, $perPage);
-        $afterSales = $this->afterSaleDao->newQuery()->whereIn('id', array_column($refunds, 'after_sale_id'))->get()->keyBy('id')->all();
+        $afterSales = $this->afterSaleDao->findManyById(array_values(array_unique(array_column($refunds, 'after_sale_id'))));
         $merchants = $this->merchantNames(array_values($afterSales));
         $orders = $this->orderInfo(array_column($refunds, 'order_id'), $this->canSeeCost($operator));
 
@@ -353,8 +353,7 @@ class AfterSaleAdminService extends AbstractService
         if ($orderIds === []) {
             return [];
         }
-        $orders = $this->orderDao->newQuery()->whereIn('id', $orderIds)
-            ->get(['id', 'status', 'sale_price', 'cost_price', 'profit', 'after_sale_refund', 'supplier_id', 'supplier_product_id', 'created_at'])->all();
+        $orders = array_values($this->orderDao->findManyById($orderIds, ['id', 'status', 'sale_price', 'cost_price', 'profit', 'after_sale_refund', 'supplier_id', 'supplier_product_id', 'created_at']));
         $suppliers = $this->supplierDao->namesWithTrashed(array_values(array_filter(array_unique(array_map(static fn (Order $o) => $o->supplier_id, $orders)))));
         $products = $this->supplierProductDao->namesWithTrashed(array_values(array_filter(array_unique(array_map(static fn (Order $o) => $o->supplier_product_id, $orders)))));
         $result = [];
@@ -425,7 +424,7 @@ class AfterSaleAdminService extends AbstractService
 
         return [
             AfterSaleMessage::SENDER_MERCHANT => $this->merchantUserDao->usernamesWithTrashed(array_values($ids[AfterSaleMessage::SENDER_MERCHANT])),
-            AfterSaleMessage::SENDER_ADMIN => $this->adminUserDao->newQuery()->whereIn('id', array_values($ids[AfterSaleMessage::SENDER_ADMIN]))->pluck('real_name', 'id')->all(),
+            AfterSaleMessage::SENDER_ADMIN => $this->adminUserDao->realNames(array_values($ids[AfterSaleMessage::SENDER_ADMIN])),
         ];
     }
 }

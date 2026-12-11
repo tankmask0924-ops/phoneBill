@@ -106,11 +106,7 @@ class SupplierAdminService extends AbstractService
         $total = (clone $builder)->count();
         $suppliers = $builder->orderBy('id')->forPage($page, $perPage)->get();
         $ids = $suppliers->pluck('id')->all();
-        $productCounts = $this->supplierProductDao->newQuery()
-            ->whereIn('supplier_id', $ids)
-            ->selectRaw('supplier_id, count(*) as n')
-            ->groupBy('supplier_id')
-            ->pluck('n', 'supplier_id');
+        $productCounts = $this->supplierProductDao->countsBySupplier($ids);
 
         return [
             'data' => $suppliers->map(fn (Supplier $s) => $this->format($s) + [
@@ -129,7 +125,7 @@ class SupplierAdminService extends AbstractService
      */
     public function options(): array
     {
-        return $this->supplierDao->newQuery()->orderBy('id')->get(['id', 'name', 'status', 'driver'])
+        return $this->supplierDao->allById(['id', 'name', 'status', 'driver'])
             ->map(fn (Supplier $s) => [
                 'id' => $s->id,
                 'name' => $s->name,
@@ -307,10 +303,7 @@ class SupplierAdminService extends AbstractService
     {
         $name = $this->requiredString($name, '供应商名称', 64);
         // 已删除的也占着名称（唯一索引）
-        $same = $this->supplierDao->newQuery()->withTrashed()
-            ->where('name', $name)
-            ->when($exceptId !== null, fn ($q) => $q->where('id', '!=', $exceptId))
-            ->first();
+        $same = $this->supplierDao->findByNameWithTrashed($name, $exceptId);
         if ($same !== null) {
             throw new HttpException(422, $same->trashed() ? "供应商「{$name}」和已删除的供应商重名，请换一个" : "供应商「{$name}」已存在");
         }

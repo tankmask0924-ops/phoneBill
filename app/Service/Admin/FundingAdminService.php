@@ -200,7 +200,7 @@ class FundingAdminService extends AbstractService
                 throw new HttpException(422, '这笔申请已经处理过了');
             }
             $log = $this->balanceService->change($r->merchant_id, MerchantBalanceLog::TYPE_RECHARGE, $r->amount, null, "加款申请 #{$r->id} 审核通过", $operator->id);
-            $this->requestDao->newQuery()->where('id', $r->id)->update(['balance_log_id' => $log->id]);
+            $this->requestDao->updateColumns($r->id, ['balance_log_id' => $log->id]);
         });
         $this->operationLogDao->record($operator->id, self::MODULE, 'approve_funding_request', 'merchant_funding_request', $r->id, ['status' => $r->status], [
             'status' => MerchantFundingRequest::STATUS_APPROVED,
@@ -366,6 +366,6 @@ class FundingAdminService extends AbstractService
     {
         $ids = array_values(array_unique(array_filter($ids)));
 
-        return $ids === [] ? [] : $this->adminUserDao->newQuery()->whereIn('id', $ids)->pluck('real_name', 'id')->all();
+        return $this->adminUserDao->realNames($ids);
     }
 }

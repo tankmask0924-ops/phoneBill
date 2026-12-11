@@ -57,7 +57,7 @@ class ProductCategoryAdminService extends AbstractService
      */
     public function list(): array
     {
-        $categories = $this->categoryDao->newQuery()->orderBy('sort')->orderBy('id')->get()->all();
+        $categories = $this->categoryDao->allSorted();
         $counts = $this->productDao->countByCategory(array_map(static fn (ProductCategory $c) => $c->id, $categories));
 
         return array_map(fn (ProductCategory $c) => $this->format($c, $counts[$c->id] ?? 0), $categories);
@@ -156,9 +156,7 @@ class ProductCategoryAdminService extends AbstractService
     private function uniqueName(mixed $value, ?int $exceptId): string
     {
         $name = $this->requiredString($value, '分类名称', 32);
-        $exists = $this->categoryDao->newQuery()->where('name', $name)
-            ->when($exceptId !== null, static fn ($q) => $q->where('id', '!=', $exceptId))
-            ->exists();
+        $exists = $this->categoryDao->nameTaken($name, $exceptId);
         if ($exists) {
             throw new HttpException(422, "分类「{$name}」已存在");
         }

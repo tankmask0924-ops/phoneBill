@@ -125,4 +125,26 @@ class SupplierProductDao extends AbstractDao
 
         return $existing;
     }
+
+    /**
+     * 每个供应商的商品数：供应商 id => 数量。
+     *
+     * @param list<int> $supplierIds
+     * @return array<int, int>
+     */
+    public function countsBySupplier(array $supplierIds): array
+    {
+        return $supplierIds === [] ? [] : $this->newQuery()->whereIn('supplier_id', $supplierIds)->selectRaw('supplier_id, count(*) as n')->groupBy('supplier_id')
+            ->pluck('n', 'supplier_id')->map(static fn ($v) => (int) $v)->all();
+    }
+
+    /**
+     * 这个面值的全部供应商商品，按供应商、id 排。
+     *
+     * @return Collection<int, SupplierProduct>
+     */
+    public function forFaceValue(int $faceValue): Collection
+    {
+        return $this->newQuery()->where('face_value', $faceValue)->orderBy('supplier_id')->orderBy('id')->get();
+    }
 }

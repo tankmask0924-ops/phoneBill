@@ -14,6 +14,7 @@ namespace App\Dao;
 
 use App\Model\Model;
 use Hyperf\Database\Model\Builder;
+use Hyperf\Database\Model\Collection;
 
 abstract class AbstractDao
 {
@@ -71,11 +72,44 @@ abstract class AbstractDao
      */
     public function findManyById(array $ids, array $columns = ['*']): array
     {
-        return $ids === [] ? [] : $this->newQuery()->whereIn('id', $ids)->get($columns)->keyBy('id')->all();
+        return $this->keyedById($ids, $columns)->all();
+    }
+
+    /**
+     * 和 findManyById() 一样，返回 Collection。
+     *
+     * @param list<int> $ids
+     * @param list<string> $columns
+     * @return Collection<int, Model>
+     */
+    public function keyedById(array $ids, array $columns = ['*']): Collection
+    {
+        return $ids === [] ? new Collection() : $this->newQuery()->whereIn('id', $ids)->get($columns)->keyBy('id');
     }
 
     public function count(): int
     {
         return $this->newQuery()->count();
+    }
+
+    /**
+     * 全部记录（只取需要的列），按 id 排。
+     *
+     * @param list<string> $columns
+     * @return Collection<int, Model>
+     */
+    public function allById(array $columns = ['*']): Collection
+    {
+        return $this->newQuery()->orderBy('id')->get($columns);
+    }
+
+    /**
+     * 这些 id 里有几个存在（用来检查传进来的 id 是不是都有效）。
+     *
+     * @param list<int> $ids
+     */
+    public function countExisting(array $ids): int
+    {
+        return $ids === [] ? 0 : $this->newQuery()->whereIn('id', $ids)->count();
     }
 }

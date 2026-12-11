@@ -39,4 +39,15 @@ class MobileBlacklistDao extends AbstractDao
             $callback($rows->pluck('mobile')->all());
         });
     }
+
+    /**
+     * 其中已经在黑名单里的号码。
+     *
+     * @param list<string> $mobiles
+     * @return list<string>
+     */
+    public function existingMobiles(array $mobiles): array
+    {
+        return $mobiles === [] ? [] : $this->newQuery()->whereIn('mobile', $mobiles)->pluck('mobile')->map(static fn ($v) => (string) $v)->all();
+    }
 }

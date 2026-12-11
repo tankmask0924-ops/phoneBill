@@ -76,7 +76,7 @@ class MaintenanceAdminService extends AbstractService
         $total = (clone $builder)->count();
         $rows = $builder->orderByDesc('id')->forPage($page, $perPage)->get();
         $suppliers = $this->supplierDao->namesWithTrashed($rows->pluck('supplier_id')->unique()->values()->all());
-        $admins = $this->adminUserDao->newQuery()->whereIn('id', $rows->pluck('admin_user_id')->filter()->unique()->all())->pluck('real_name', 'id');
+        $admins = $this->adminUserDao->realNames($rows->pluck('admin_user_id')->filter()->unique()->values()->all());
 
         return [
             'data' => $rows->map(fn (ChannelMaintenance $m) => $this->format($m, $suppliers[$m->supplier_id] ?? null) + [

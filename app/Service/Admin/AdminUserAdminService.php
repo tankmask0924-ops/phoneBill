@@ -73,7 +73,7 @@ class AdminUserAdminService extends AbstractService
 
         $total = (clone $builder)->count();
         $users = $builder->orderBy('id')->forPage($page, $perPage)->get();
-        $roles = $this->adminRoleDao->newQuery()->whereIn('id', $users->pluck('role_id')->unique()->all())->get()->keyBy('id');
+        $roles = $this->adminRoleDao->keyedById($users->pluck('role_id')->unique()->values()->all());
 
         return [
             'data' => $users->map(fn (AdminUser $user) => $this->format($user, $roles->get($user->role_id)))->values()->all(),
@@ -272,12 +272,7 @@ class AdminUserAdminService extends AbstractService
 
     private function guardNotLastActiveSuperAdmin(AdminUser $user): void
     {
-        $others = $this->adminUserDao->newQuery()
-            ->where('role_id', $user->role_id)
-            ->where('status', 'active')
-            ->where('id', '!=', $user->id)
-            ->lockForUpdate()
-            ->count();
+        $others = $this->adminUserDao->lockActiveCountInRoleExcept($user->role_id, $user->id);
         if ($others === 0) {
             throw new HttpException(422, '至少要保留一个启用的超级管理员');
         }

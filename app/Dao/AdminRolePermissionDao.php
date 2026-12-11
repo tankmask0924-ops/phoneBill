@@ -70,4 +70,9 @@ class AdminRolePermissionDao extends AbstractDao
             $this->create(['role_id' => $roleId, 'permission_id' => $permissionId]);
         }
     }
+
+    public function granted(int $roleId, int $permissionId): bool
+    {
+        return $this->newQuery()->where('role_id', $roleId)->where('permission_id', $permissionId)->exists();
+    }
 }

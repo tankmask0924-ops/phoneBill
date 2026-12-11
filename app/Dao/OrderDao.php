@@ -551,4 +551,26 @@ class OrderDao extends AbstractDao
     {
         return $this->newQuery()->where('status', $status)->count();
     }
+
+    /**
+     * 手动回调：通知轮次加一，记下手动回调时间，重新排队通知商户。
+     */
+    public function markManuallyNotified(int $id): void
+    {
+        $this->newQuery()->where('id', $id)->increment('notify_round', 1, [
+            'manual_notified_at' => date('Y-m-d H:i:s'),
+            'notify_status' => Order::NOTIFY_PENDING,
+        ]);
+    }
+
+    /**
+     * 这些订单现在的状态：id => 状态。
+     *
+     * @param list<int> $ids
+     * @return array<int, string>
+     */
+    public function statusesByIds(array $ids): array
+    {
+        return $ids === [] ? [] : $this->newQuery()->whereIn('id', $ids)->pluck('status', 'id')->all();
+    }
 }

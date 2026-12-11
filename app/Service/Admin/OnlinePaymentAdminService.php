@@ -228,6 +228,6 @@ class OnlinePaymentAdminService extends AbstractService
     {
         $ids = array_values(array_unique(array_filter($ids)));
 
-        return $ids === [] ? [] : $this->adminUserDao->newQuery()->whereIn('id', $ids)->pluck('real_name', 'id')->all();
+        return $this->adminUserDao->realNames($ids);
     }
 }

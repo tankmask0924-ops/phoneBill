@@ -50,4 +50,38 @@ class AdminUserDao extends AbstractDao
 
         return $result;
     }
+
+    /**
+     * 管理员姓名：id => 姓名。
+     *
+     * @param list<int> $ids
+     * @return array<int, string>
+     */
+    public function realNames(array $ids): array
+    {
+        return $ids === [] ? [] : $this->newQuery()->whereIn('id', $ids)->pluck('real_name', 'id')->all();
+    }
+
+    /**
+     * 每个角色下的管理员数：角色 id => 人数。
+     *
+     * @return array<int, int>
+     */
+    public function countsByRole(): array
+    {
+        return $this->newQuery()->selectRaw('role_id, count(*) as n')->groupBy('role_id')->pluck('n', 'role_id')->map(static fn ($v) => (int) $v)->all();
+    }
+
+    public function existsForRole(int $roleId): bool
+    {
+        return $this->newQuery()->where('role_id', $roleId)->exists();
+    }
+
+    /**
+     * 同一角色下除了他以外还启用着的管理员数，在事务里锁住这些行（防止同时停用最后两个超级管理员）。
+     */
+    public function lockActiveCountInRoleExcept(int $roleId, int $exceptId): int
+    {
+        return $this->newQuery()->where('role_id', $roleId)->where('status', 'active')->where('id', '!=', $exceptId)->lockForUpdate()->count();
+    }
 }

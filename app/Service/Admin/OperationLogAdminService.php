@@ -61,10 +61,7 @@ class OperationLogAdminService extends AbstractService
 
         $total = (clone $builder)->count();
         $logs = $builder->orderByDesc('id')->forPage($page, $perPage)->get();
-        $admins = $this->adminUserDao->newQuery()
-            ->whereIn('id', $logs->pluck('admin_user_id')->unique()->all())
-            ->get(['id', 'username', 'real_name'])
-            ->keyBy('id');
+        $admins = $this->adminUserDao->keyedById($logs->pluck('admin_user_id')->filter()->unique()->values()->all(), ['id', 'username', 'real_name']);
 
         return [
             'data' => $logs->map(fn (AdminOperationLog $log) => [

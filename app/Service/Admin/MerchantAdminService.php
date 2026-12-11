@@ -129,7 +129,7 @@ class MerchantAdminService extends AbstractService
      */
     public function options(): array
     {
-        return $this->merchantDao->newQuery()->orderBy('id')->get(['id', 'name', 'status'])
+        return $this->merchantDao->allById(['id', 'name', 'status'])
             ->map(static fn (Merchant $m) => ['id' => $m->id, 'name' => $m->name, 'status' => $m->status])
             ->values()->all();
     }

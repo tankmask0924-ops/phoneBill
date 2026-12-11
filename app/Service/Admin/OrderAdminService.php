@@ -357,7 +357,7 @@ class OrderAdminService extends AbstractService
         if ($ids === [] || count($ids) > self::MAX_BATCH_QUERY) {
             throw new HttpException(422, '请选择订单，一次最多 ' . self::MAX_BATCH_QUERY . ' 笔');
         }
-        $orders = $this->orderDao->newQuery()->whereIn('id', $ids)->get()->keyBy('id');
+        $orders = $this->orderDao->keyedById($ids);
         $parallel = new Parallel(self::BATCH_QUERY_CONCURRENCY);
         foreach ($ids as $id) {
             $order = $orders->get($id);
@@ -374,7 +374,7 @@ class OrderAdminService extends AbstractService
             }
         }
         $outcomes = $parallel->wait(false);
-        $after = $this->orderDao->newQuery()->whereIn('id', $ids)->pluck('status', 'id')->all();
+        $after = $this->orderDao->statusesByIds($ids);
         $supplierIds = [];
         foreach ($outcomes as $outcome) {
             foreach ($outcome['results'] ?? [] as $r) {
@@ -494,7 +494,7 @@ class OrderAdminService extends AbstractService
         if ($ids === [] || count($ids) > self::MAX_BATCH_NOTIFY) {
             throw new HttpException(422, '请选择订单，一次最多 ' . self::MAX_BATCH_NOTIFY . ' 笔');
         }
-        $orders = $this->orderDao->newQuery()->whereIn('id', $ids)->get()->keyBy('id');
+        $orders = $this->orderDao->keyedById($ids);
         $failures = [];
         foreach ($ids as $id) {
             $order = $orders->get($id);
@@ -646,7 +646,7 @@ class OrderAdminService extends AbstractService
         if ($this->routeService->manualCandidate($spId) === null) {
             throw new HttpException(422, '请选择启用中的供应商商品');
         }
-        $orders = $this->orderDao->newQuery()->whereIn('id', $ids)->get()->keyBy('id');
+        $orders = $this->orderDao->keyedById($ids);
         $faceValues = $orders->pluck('face_value')->unique()->sort()->values()->all();
         if (count($faceValues) > 1) {
             throw new HttpException(422, '只能批量重新提交同一面值的订单，选中的订单有 ' . implode('、', $faceValues) . ' 元几种面值');
@@ -734,10 +734,7 @@ class OrderAdminService extends AbstractService
         } finally {
             $this->lock->release("order:submit:{$order->id}", $token);
         }
-        $this->orderDao->newQuery()->where('id', $order->id)->increment('notify_round', 1, [
-            'manual_notified_at' => date('Y-m-d H:i:s'),
-            'notify_status' => Order::NOTIFY_PENDING,
-        ]);
+        $this->orderDao->markManuallyNotified($order->id);
         $settled = $this->findOrFail($order->id);
         $round = (int) $settled->notify_round;
         $this->dispatcher->notify($order->id, 1, 0, $round);

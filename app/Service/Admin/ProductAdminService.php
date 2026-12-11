@@ -319,7 +319,7 @@ class ProductAdminService extends AbstractService
             return [];
         }
 
-        return array_column($this->formatMany($this->productDao->newQuery()->whereIn('id', $ids)->get()->all()), null, 'id');
+        return array_column($this->formatMany(array_values($this->productDao->findManyById($ids))), null, 'id');
     }
 
     /**

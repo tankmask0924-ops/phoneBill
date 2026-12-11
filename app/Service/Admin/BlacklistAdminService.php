@@ -64,7 +64,7 @@ class BlacklistAdminService extends AbstractService
 
         $total = (clone $builder)->count();
         $rows = $builder->orderByDesc('id')->forPage($page, $perPage)->get();
-        $admins = $this->adminUserDao->newQuery()->whereIn('id', $rows->pluck('admin_user_id')->filter()->unique()->all())->pluck('real_name', 'id');
+        $admins = $this->adminUserDao->realNames($rows->pluck('admin_user_id')->filter()->unique()->values()->all());
 
         return [
             'data' => $rows->map(static fn (MobileBlacklist $r) => [
@@ -109,7 +109,7 @@ class BlacklistAdminService extends AbstractService
         }
         $reason = $this->remark($data['reason'] ?? null);
 
-        $existing = $this->blacklistDao->newQuery()->whereIn('mobile', array_keys($mobiles))->pluck('mobile')->all();
+        $existing = $this->blacklistDao->existingMobiles(array_map('strval', array_keys($mobiles)));
         $new = array_values(array_diff(array_map('strval', array_keys($mobiles)), $existing));
         foreach ($new as $mobile) {
             $this->blacklistDao->create(['mobile' => $mobile, 'reason' => $reason, 'admin_user_id' => $operator->id]);

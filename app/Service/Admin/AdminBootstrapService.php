@@ -244,7 +244,7 @@ class AdminBootstrapService extends AbstractService
 
     private function findSuperAdminRole(): ?AdminRole
     {
-        return $this->adminRoleDao->newQuery()->where('name', self::SUPER_ADMIN_ROLE_NAME)->first();
+        return $this->adminRoleDao->findByName(self::SUPER_ADMIN_ROLE_NAME);
     }
 
     private function ensureSuperAdminRole(): AdminRole
@@ -264,7 +264,7 @@ class AdminBootstrapService extends AbstractService
     private function ensurePresetRoles(): void
     {
         foreach (self::PRESET_ROLES as $name => $preset) {
-            if ($this->adminRoleDao->newQuery()->where('name', $name)->exists()) {
+            if ($this->adminRoleDao->nameTaken($name)) {
                 continue;
             }
             $role = $this->adminRoleDao->create(['name' => $name, 'is_system' => true, 'remark' => $preset['remark']]);
@@ -290,10 +290,7 @@ class AdminBootstrapService extends AbstractService
             // admin:create / admin:sync-permissions 这两个单进程、串行执行的 CLI 命令调用，不存在并发写入
             // 同一个 (role_id, permission_id) 的场景，先查后插足够幂等，也比 try/catch
             // 唯一约束异常更直白。
-            $alreadyGranted = $this->adminRolePermissionDao->newQuery()
-                ->where('role_id', $role->id)
-                ->where('permission_id', $permission->id)
-                ->exists();
+            $alreadyGranted = $this->adminRolePermissionDao->granted($role->id, $permission->id);
 
             if (! $alreadyGranted) {
                 $this->adminRolePermissionDao->create([

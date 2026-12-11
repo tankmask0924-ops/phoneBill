@@ -34,4 +34,14 @@ class ReceivingAccountDao extends AbstractDao
     {
         return $this->newQuery()->whereIn('id', $ids)->where('status', ReceivingAccount::STATUS_ACTIVE)->orderBy('id')->get();
     }
+
+    /**
+     * 后台列表：启用的在前，新的在前。
+     *
+     * @return list<ReceivingAccount>
+     */
+    public function allForAdmin(): array
+    {
+        return $this->newQuery()->orderBy('status')->orderByDesc('id')->get()->all();
+    }
 }

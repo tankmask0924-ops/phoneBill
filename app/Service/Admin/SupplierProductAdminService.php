@@ -401,11 +401,7 @@ class SupplierProductAdminService extends AbstractService
      */
     public function optionsForFaceValue(int $faceValue): array
     {
-        $products = $this->supplierProductDao->newQuery()
-            ->where('face_value', $faceValue)
-            ->orderBy('supplier_id')
-            ->orderBy('id')
-            ->get();
+        $products = $this->supplierProductDao->forFaceValue($faceValue);
 
         return $this->formatMany($products->all());
     }
@@ -419,7 +415,7 @@ class SupplierProductAdminService extends AbstractService
         if ($ids === []) {
             return [];
         }
-        $products = $this->supplierProductDao->newQuery()->whereIn('id', $ids)->get()->all();
+        $products = array_values($this->supplierProductDao->findManyById($ids));
 
         return array_column($this->formatMany($products), null, 'id');
     }
@@ -481,15 +477,8 @@ class SupplierProductAdminService extends AbstractService
         $ids = array_map(static fn (SupplierProduct $p) => $p->id, $products);
         $operators = $this->operatorDao->operatorsFor($ids);
         $provinces = $this->provinceDao->provincesFor($ids);
-        $suppliers = $this->supplierDao->newQuery()
-            ->whereIn('id', array_unique(array_map(static fn (SupplierProduct $p) => $p->supplier_id, $products)))
-            ->get(['id', 'name', 'status'])
-            ->keyBy('id');
-        $boundCounts = $this->productRouteDao->newQuery()
-            ->whereIn('supplier_product_id', $ids)
-            ->selectRaw('supplier_product_id, count(*) as n')
-            ->groupBy('supplier_product_id')
-            ->pluck('n', 'supplier_product_id');
+        $suppliers = $this->supplierDao->keyedById(array_values(array_unique(array_map(static fn (SupplierProduct $p) => $p->supplier_id, $products))), ['id', 'name', 'status']);
+        $boundCounts = $this->productRouteDao->boundCounts($ids);
 
         return array_map(static fn (SupplierProduct $p) => [
             'id' => $p->id,

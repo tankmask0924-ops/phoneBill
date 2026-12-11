@@ -55,7 +55,7 @@ class RoleAdminService extends AbstractService
      */
     public function options(): array
     {
-        return $this->adminRoleDao->newQuery()->orderBy('id')->get()
+        return $this->adminRoleDao->allOrdered()
             ->map(fn (AdminRole $role) => [
                 'id' => $role->id,
                 'name' => $role->name,
@@ -68,12 +68,9 @@ class RoleAdminService extends AbstractService
      */
     public function list(): array
     {
-        $userCounts = $this->adminUserDao->newQuery()
-            ->selectRaw('role_id, count(*) as n')
-            ->groupBy('role_id')
-            ->pluck('n', 'role_id');
+        $userCounts = $this->adminUserDao->countsByRole();
 
-        return $this->adminRoleDao->newQuery()->orderBy('id')->get()
+        return $this->adminRoleDao->allOrdered()
             ->map(fn (AdminRole $role) => $this->format($role) + ['user_count' => (int) ($userCounts[$role->id] ?? 0)])
             ->values()->all();
     }
@@ -164,7 +161,7 @@ class RoleAdminService extends AbstractService
         if ($role->is_system) {
             throw new HttpException(422, '预置角色不能删除');
         }
-        if ($this->adminUserDao->newQuery()->where('role_id', $role->id)->exists()) {
+        if ($this->adminUserDao->existsForRole($role->id)) {
             throw new HttpException(422, '还有管理员在使用这个角色，先把他们改到其他角色');
         }
 
@@ -192,10 +189,7 @@ class RoleAdminService extends AbstractService
         if ($name === '' || mb_strlen($name) > 32) {
             throw new HttpException(422, '角色名称为 1~32 个字');
         }
-        $exists = $this->adminRoleDao->newQuery()
-            ->where('name', $name)
-            ->when($exceptId !== null, fn ($q) => $q->where('id', '!=', $exceptId))
-            ->exists();
+        $exists = $this->adminRoleDao->nameTaken($name, $exceptId);
         if ($exists || $name === AdminBootstrapService::SUPER_ADMIN_ROLE_NAME) {
             throw new HttpException(422, "角色「{$name}」已存在");
         }

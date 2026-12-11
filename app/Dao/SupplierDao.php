@@ -62,4 +62,12 @@ class SupplierDao extends AbstractDao
 
         return Supplier::withTrashed()->whereIn('id', $ids)->pluck('name', 'id')->all();
     }
+
+    /**
+     * 用了这个名称的供应商（含已删除的，名称有唯一索引），$exceptId 是正在改的这个。
+     */
+    public function findByNameWithTrashed(string $name, ?int $exceptId = null): ?Supplier
+    {
+        return $this->newQuery()->withTrashed()->where('name', $name)->when($exceptId !== null, static fn ($q) => $q->where('id', '!=', $exceptId))->first();
+    }
 }

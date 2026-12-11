@@ -57,7 +57,7 @@ class ReceivingAccountAdminService extends AbstractService
      */
     public function list(): array
     {
-        $accounts = $this->accountDao->newQuery()->orderBy('status')->orderByDesc('id')->get()->all();
+        $accounts = $this->accountDao->allForAdmin();
 
         return $this->formatMany($accounts);
     }
@@ -129,7 +129,7 @@ class ReceivingAccountAdminService extends AbstractService
             throw new HttpException(422, 'merchant_ids 必须是数组');
         }
         $ids = array_values(array_unique(array_map('intval', array_filter($merchantIds, 'is_numeric'))));
-        $found = $this->merchantDao->newQuery()->whereIn('id', $ids ?: [0])->count();
+        $found = $this->merchantDao->countExisting($ids);
         if ($found !== count($ids)) {
             throw new HttpException(422, '有商户不存在');
         }
@@ -176,7 +176,7 @@ class ReceivingAccountAdminService extends AbstractService
             throw new HttpException(422, 'receiving_account_ids 必须是数组');
         }
         $ids = array_values(array_unique(array_map('intval', array_filter($accountIds, 'is_numeric'))));
-        if ($this->accountDao->newQuery()->whereIn('id', $ids ?: [0])->count() !== count($ids)) {
+        if ($this->accountDao->countExisting($ids) !== count($ids)) {
             throw new HttpException(422, '有收款账户不存在');
         }
         $before = $this->assignmentDao->accountIdsForMerchant($merchant->id);
@@ -206,7 +206,7 @@ class ReceivingAccountAdminService extends AbstractService
     {
         $assigned = $this->assignmentDao->merchantIdsByAccount(array_map(static fn (ReceivingAccount $a) => $a->id, $accounts));
         $merchantIds = array_values(array_unique(array_merge([], ...array_values($assigned))));
-        $names = $merchantIds === [] ? [] : $this->merchantDao->newQuery()->whereIn('id', $merchantIds)->pluck('name', 'id')->all();
+        $names = $this->merchantDao->namesByIds($merchantIds);
 
         return array_map(static function (ReceivingAccount $a) use ($assigned, $names) {
             $ids = $assigned[$a->id] ?? [];
