@@ -77,7 +77,9 @@ Hyperf 3.1 + PHP 8.4 + Swoole，基于 `hyperf/hyperf-skeleton`，跑在 Docker 
 
 ## 5. 数据访问、金额与并发
 
-- 列表里给每行补关联数据时，先收集这一页的 id，`whereIn('id', $ids)->get()->keyBy('id')` 一次查出，再逐行取；不要逐行查库。
+- Service 里不写 `$dao->newQuery()->...`，查询都在 Dao 里起个说明用途的方法名。`AbstractDao` 自带通用的：`updateColumns()`（按 id 直接 UPDATE，不触发模型事件）、`findManyById()` / `keyedById()`（一批 id 一次查出、按 id 作键）、`allById()`、`countExisting()`、`count()`；按天存的统计表 Dao 继承 `AbstractDailyStatDao`。
+- 列表里给每行补关联数据时，先收集这一页的 id，用 `findManyById()` / `keyedById()` 一次查出，再逐行取；不要逐行查库。
+- 接口、命令行的日期参数（Y-m-d）用 `App\Support\DateParam::parse()` 校验，不要再自己写正则。
 - 金额必须用字符串 + bcmath（`bcadd` / `bcsub` / `bccomp` / `bcmul`，保留 2 位）计算和比较，数据库列用 `decimal`。
 - 状态流转用带条件的更新防并发：`where id = ? and status = 预期状态` 再 `update`，影响行数为 1 才算成功。
 - 先读后写的资金操作必须在事务里先 `lockForUpdate()` 锁住相关行，锁内重新读取再判断。
