@@ -93,6 +93,8 @@ class OrderFlowTest extends HttpTestCase
         $this->assertSame('processing', $created['data']['status']);
         $this->assertSame('99.50', $created['data']['amount']);
         $this->assertSame('100.50', Merchant::find($merchant->id)->balance);
+        Merchant::where('id', $merchant->id)->update(['credit_limit' => '50.00']);
+        $this->assertSame(['balance' => '100.50', 'credit_limit' => '50.00', 'available_balance' => '150.50'], $this->api($merchant, 'GET', '/open/v1/balance', [])['data'], '余额查最新的，带上授信');
         $order = Order::where('order_no', $created['data']['order_no'])->first();
         $this->assertSame([['order_id' => $order->id, 'delay' => 0]], $this->dispatcher->submits);
 
