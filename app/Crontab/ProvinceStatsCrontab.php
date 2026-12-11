@@ -23,14 +23,14 @@ use Throwable;
 /**
  * 每小时整点重算当天的省份统计和省份商品统计。0～3 点顺带重算前一天：订单最长 2 小时转异常，到 3 点前一天的单基本都有结果了。
  *
- * 再晚出结果的（超时单后来查到结果、人工处理了异常单等），统计里会一直留着「未出结果」：每次再看最近 RECHECK_DAYS 天，
+ * 再晚出结果的（超时单后来查到结果、人工处理了异常单等），统计里会一直留着「未出结果」：3 点那次再看最近 RECHECK_DAYS 天，
  * 统计里未出结果的数量和订单表对不上的日子一起重算（ProvinceStatsService::staleDates()）。
  */
 #[Crontab(rule: '0 * * * *', name: 'ProvinceDailyStats', memo: '重算当天按省份、供应商 / 商品的订单统计', singleton: true, onOneServer: true, mutexExpires: 1800)]
 class ProvinceStatsCrontab
 {
-    /** 经营统计最多查 92 天，往回核对这么多天 */
-    private const RECHECK_DAYS = 92;
+    /** 往回核对多少天：再早的单后来才出结果的很少，要补用手动重算命令 */
+    private const RECHECK_DAYS = 7;
 
     public function __invoke(): void
     {
@@ -42,6 +42,9 @@ class ProvinceStatsCrontab
         }
         foreach ($dates as $date) {
             $this->compute($date, $logger);
+        }
+        if ((int) date('G') !== 3) {
+            return;
         }
 
         try {

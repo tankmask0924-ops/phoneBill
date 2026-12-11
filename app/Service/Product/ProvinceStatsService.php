@@ -27,8 +27,8 @@ use Hyperf\Di\Annotation\Inject;
  * - 成功金额是成功订单的售价（扣商户的钱）合计，利润 = 售价 - 成本；
  * - 同时按「省份 + 市 + 运营商」汇总一份存进 city_daily_stats（订单上的市，见 App\Enum\City），省份统计里展开看各市。
  *
- * 每小时由 ProvinceStatsCrontab 重算当天；凌晨几点再补算前一天，把晚上下的单的结果算进去；之前的日子后来才出结果的，
- * 由 staleDates() 找出来一起重算。也可以用 stats:province-daily 重算。
+ * 每小时由 ProvinceStatsCrontab 重算当天；凌晨几点再补算前一天，把晚上下的单的结果算进去；最近几天里后来才出结果的，
+ * 3 点那次由 staleDates() 找出来一起重算。也可以用 stats:province-daily 重算。
  */
 class ProvinceStatsService extends AbstractService
 {

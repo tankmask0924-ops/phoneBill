@@ -26,7 +26,7 @@ use Hyperf\Di\Annotation\Inject;
  * - 成功率 = 成功 / (成功 + 失败)，还在处理中、异常的单单独计数，不进分母；
  * - 耗时 = 成功订单从下单受理到成功（finished_at - created_at）。
  *
- * 每天凌晨 3 点算前一天（订单最长 2 小时转异常，到时基本都有结果了）；之前的日子后来才出结果的，每小时由 staleDates()
+ * 每天凌晨 3 点算前一天（订单最长 2 小时转异常，到时基本都有结果了）；最近几天里后来才出结果的，同时由 staleDates()
  * 找出来重算（StatsCrontab）。也可以用 stats:product-daily 重算。
  */
 class ProductStatsService extends AbstractService
