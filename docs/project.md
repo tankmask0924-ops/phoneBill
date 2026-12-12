@@ -569,6 +569,8 @@ app/Supplier/
     ├── DuobaoyuDriver.php        # 多宝鱼 Turbot 话费 API（docs/多宝鱼Turbot-API接口文档.md）
     ├── KedaDriver.php            # 科答权益话费 API，和节点同一套平台，继承 JiedianDriver（docs/科答权益API接口文.md）
     ├── HuishengDriver.php        # 天津惠省话费 API，和皮口袋同一套平台，继承 PikoudaiDriver（docs/天津惠省虚拟商品分销平台接口文档.md）
+    ├── ZhichongDriver.php        # 直充接口话费 API（docs/直充接口文档.md）
+    ├── LzpayDriver.php           # LZPAY 话单 API（docs/LZPAY-TOPUP-API.md）
     └── XxxDriver.php             # 每家供应商一个
 ```
 
@@ -886,6 +888,26 @@ app/Supplier/
   - 面值下单 `/api/order/phone`：`face_value` = 面值（整数），`num` 固定 `1`，`isp_name` = 运营商（移动 / 联通 / 电信；广电不传，由上游判断），`charge_mode` 按接口参数传（不参与签名）。供应商商品编码用不到，随便填（比如面值）；
   - 产品编码下单 `/api/order/phone-by-product`、话费任意充 `/api/order/phone-any`：和 7.5 皮口袋一样。
 - 都不传 `device_type`。
+
+### 7.28 直充接口（驱动 `zhichong`）
+
+上游文档 `docs/直充接口文档.md`（文档没写平台名；最后是对接方式、结果判定表和待确认事项）：话费直充、查单、余额、商品同步、订单通知，全部表单 POST。只接话费，不接通用直充、卡券、验证码。2026-12-12 接入。
+
+- 接口参数：接口地址（`http://IP:端口`，不含 `/api`）、`appId`、`appSecret`；上游开了 IP 白名单的话要报备服务器出口 IP。回调地址自动生成，每单随下单传 `callbackUrl`（见 4.2）。
+- 字段对应：`outOrderId` = 提交单号 `attempt_no`，`uuid` = 手机号，`itemId` = 供应商商品编码（可从商品同步列表里选），`itemFace` = 面值（让上游校验，防商品配错错充），`isp` = 我们识别的运营商（`yd` / `lt` / `dx` / `gd`），`provinceName` = 省份；`itemPrice`、`timeout` 不传。上游 `orderId` 存为供应商订单号，成功时 `ext1`（流水号）记进提交记录。
+- 签名：非空参数**加上 `appSecret`** 按名升序拼 `k=v&...`（不编码），md5 小写；`timestamp` 是北京时间 `yyyyMMddHHmmssSSS`。订单通知同一套验签，核对 `appId`，通过回 `ok`。
+- 结果判定（文档要求封闭判定）：下单 `00` 受理；`-10` / `-12` / `-13` / `-14` / `-15` / `-18` 没建单，判失败换下一家；`-16` 重复下单、`-99` 系统异常（文档：存疑）、文档外的码、没拿到返回立即转异常并标为人工处理单（见 2.5）。查单 / 通知 `orderStatus` `2` 成功、`3` 失败、`1` 处理中；查单 `4` 未查询到订单判失败（标记查无此单）。
+- **查单限制**：文档要求下单 3 分钟后才能查、频繁查会被拉黑 IP，提交不满 3 分钟的定时 / 人工查单都不发请求，按处理中等回调。余额取 `balance`（不含授信额度）。商品同步只取直充商品（`itemType=0`），`itemVal` 作面值、`status=1` 算上架，运营商按商品名认。
+
+### 7.29 LZPAY（驱动 `lzpay`）
+
+上游文档 `docs/LZPAY-TOPUP-API.md`（最后是对接方式、结果判定表和待确认事项）：话单下单、查单、订单关闭（撤单）、回调，全部 POST JSON。没有余额和商品列表接口。2026-12-12 接入。
+
+- 接口参数：接口地址（不含 `/api/public`）、商户号 `account`、商户秘钥、**超时时间（秒，必填，要符合充值产品要求）**。回调地址自动生成，每单随下单传 `notify`（见 4.2）。
+- 字段对应：`orderId` = 提交单号 `attempt_no`，`tel` = 手机号，`product` = 供应商商品编码（充值产品），`price` = 面值，`timeout` = 后台配的超时秒数，`time` = 13 位毫秒时间戳；`telname` / `carrier` / `province` 不传。下单返回的 `data`（回调的 `ptOrderNum`）存为供应商订单号。
+- 签名：各接口按文档规定的字段顺序**直接拼接值**，末尾拼商户秘钥，md5 小写（下单 `account+orderId+tel+product+price+timeout+notify+time`，查单 / 关闭 `account+orderId`，回调 `account+orderId+ptOrderNum+tel+product+price+status+arrival+time`）。回调里的数字按报文原样参与验签，核对 `account`，通过回 `success`。文档的返回示例是 Python 写法（单引号、`True` / `False`），也能解析。
+- 结果判定：下单 `code=0` 受理；其他 code 判失败换下一家，提示「重复 / 已存在」的按处理中；HTTP 不是 200、没拿到返回立即转异常并标为人工处理单（见 2.5）。回调 `status=2` 且 `arrival=2` 成功；`arrival=3` 已退款、`status=3` 充值失败判失败，订单已经成功的和 7.16 一样转异常人工处理、不退款；待充值、充值中、冻结中、待到账处理中。查单 `error=0` 看 `offer_status`：`2` 已完成成功（已支付金额大于 0 且小于订单金额的部分到账留给人工）、`3` 已退回判失败（已成功的转异常人工处理）、`0` / `1` 处理中；其他 `error` 只记录。
+- 撤单（订单关闭 `revoke`）：`code=0` 受理（结果以查单 / 回调为准），其他是拒绝，没拿到返回拿不准。
 
 ## 8. 权限
 

@@ -22,6 +22,7 @@ use App\Supplier\Driver\KasushouDriver;
 use App\Supplier\Driver\KedaDriver;
 use App\Supplier\Driver\LinxianDriver;
 use App\Supplier\Driver\LiuhaoDriver;
+use App\Supplier\Driver\LzpayDriver;
 use App\Supplier\Driver\MiaiDriver;
 use App\Supplier\Driver\MockDriver;
 use App\Supplier\Driver\OpenPlatformDriver;
@@ -37,6 +38,7 @@ use App\Supplier\Driver\YingfengDriver;
 use App\Supplier\Driver\YingyetingDriver;
 use App\Supplier\Driver\YixinyouDriver;
 use App\Supplier\Driver\ZengzhiDriver;
+use App\Supplier\Driver\ZhichongDriver;
 use App\Supplier\Driver\ZhijieyiDriver;
 use App\Supplier\Driver\ZhixinDriver;
 use App\Supplier\Driver\ZhongkongDriver;
@@ -85,6 +87,8 @@ class SupplierDriverRegistry
         DuobaoyuDriver::class,
         KedaDriver::class,
         HuishengDriver::class,
+        ZhichongDriver::class,
+        LzpayDriver::class,
     ];
 
     public function __construct(private ContainerInterface $container)
